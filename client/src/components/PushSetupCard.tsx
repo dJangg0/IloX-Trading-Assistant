@@ -121,7 +121,7 @@ export function PushSetupCard() {
       )}
 
       {phase === 'on' && !adminToken.get() && (
-        <p className="muted small">Add the admin token below to send a test alert.</p>
+        <p className="muted small">Add the access token below to send a test alert.</p>
       )}
       {message && <p className="ok small">{message}</p>}
       {error && <p className="error small">{error}</p>}

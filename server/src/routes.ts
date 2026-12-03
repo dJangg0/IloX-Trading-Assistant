@@ -14,6 +14,33 @@ export interface RouteDeps {
   push: PushService;
   adminToken: string;
   vapidPublicKey: string;
+  /** Extra push-service hostnames (exact or `.suffix` match) accepted besides the built-in browser vendors. */
+  extraPushHosts?: string[];
+}
+
+/** Routes reachable without the token: liveness probe and the (inherently public) VAPID key. */
+const PUBLIC_PATHS = new Set(['/api/health', '/api/vapid-public-key']);
+
+/** Web Push services run by the browser vendors. Anything else is not a legitimate subscription endpoint. */
+export const DEFAULT_PUSH_HOSTS = [
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  '.push.services.mozilla.com',
+  '.notify.windows.com',
+  'web.push.apple.com',
+  '.push.apple.com',
+];
+
+export function isAllowedPushEndpoint(endpoint: string, hosts: readonly string[]): boolean {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.port !== '') return false;
+  const host = url.hostname.toLowerCase();
+  return hosts.some((h) => (h.startsWith('.') ? host.endsWith(h) : host === h));
 }
 
 const TIMEFRAME_ENUM = [...TIMEFRAMES];
@@ -35,9 +62,17 @@ function requireAdmin(expected: string) {
 
 export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { service, repo, push } = deps;
-  const admin = { preHandler: requireAdmin(deps.adminToken) };
+  const pushHosts = [...DEFAULT_PUSH_HOSTS, ...(deps.extraPushHosts ?? [])];
 
-  // ---- Public ---------------------------------------------------------------
+  // Single-user app: every /api route needs the admin token except the public ones above.
+  const guard = requireAdmin(deps.adminToken);
+  app.addHook('onRequest', async (req, reply) => {
+    const path = req.url.split('?')[0];
+    if (!path.startsWith('/api/') || PUBLIC_PATHS.has(path)) return;
+    return guard(req, reply);
+  });
+
+  // ---- Public (health, VAPID key) and token-protected routes -----------------
 
   app.get('/api/health', async () => service.health());
 
@@ -67,6 +102,9 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       },
     },
     async (req, reply) => {
+      if (!isAllowedPushEndpoint(req.body.endpoint, pushHosts)) {
+        throw new HttpError(400, 'push endpoint host is not an allowed push service');
+      }
       const ua = req.headers['user-agent'];
       repo.upsertSubscription({
         id: randomUUID(),
@@ -138,7 +176,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Body: { symbol: string; timeframe: Timeframe; reversionPct?: number } }>(
     '/api/monitors',
     {
-      ...admin,
       schema: {
         body: {
           type: 'object',
@@ -157,7 +194,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.patch<{ Params: { id: string }; Body: { reversionPct?: number; isActive?: boolean } }>(
     '/api/monitors/:id',
     {
-      ...admin,
       schema: {
         body: {
           type: 'object',
@@ -173,7 +209,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     async (req) => service.updateRule(req.params.id, req.body),
   );
 
-  app.delete<{ Params: { id: string } }>('/api/monitors/:id', admin, async (req, reply) => {
+  app.delete<{ Params: { id: string } }>('/api/monitors/:id', async (req, reply) => {
     service.deleteRule(req.params.id);
     return reply.code(204).send();
   });
@@ -181,7 +217,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post<{ Body: { symbol: string; timeframe: Timeframe; price: number } }>(
     '/api/debug/simulate-price',
     {
-      ...admin,
       schema: {
         body: {
           type: 'object',
@@ -197,6 +232,6 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     async (req) => service.simulatePrice(req.body),
   );
 
-  app.post('/api/notifications/test', admin, async () => push.dispatch(buildTestPayload(Date.now())));
+  app.post('/api/notifications/test', async () => push.dispatch(buildTestPayload(Date.now())));
 }
 

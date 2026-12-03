@@ -7,7 +7,7 @@ import { InstallCard } from './components/InstallCard';
 import { IosInstallGuide } from './components/IosInstallGuide';
 import { MonitorCard } from './components/MonitorCard';
 import { PushSetupCard } from './components/PushSetupCard';
-import { adminToken, api } from './lib/api';
+import { ApiError, adminToken, api } from './lib/api';
 import { findNewAlerts, toToast, type ToastData } from './lib/alerts';
 import { requiresHomeScreenInstall } from './lib/push';
 import { TIMEFRAMES, type AlertView, type MonitorView, type Timeframe } from './lib/types';
@@ -36,6 +36,8 @@ export function App() {
   // null until the first load. Alerts already in history at load time must not pop up.
   const seenAlerts = useRef<Set<string> | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
+  // True when the server rejected (or we lack) the access token: data is hidden until it is entered.
+  const [locked, setLocked] = useState(false);
   const [token, setToken] = useState<string | null>(adminToken.get());
   const [tokenDraft, setTokenDraft] = useState('');
   const [initial] = useState(initialChart);
@@ -50,6 +52,7 @@ export function App() {
       setMonitors(m);
       setAlerts(a);
       setOnline(true);
+      setLocked(false);
 
       if (seenAlerts.current === null) {
         seenAlerts.current = new Set(a.map((x) => x.id));
@@ -60,8 +63,16 @@ export function App() {
           setToasts((prev) => [...fresh.map(toToast), ...prev].slice(0, MAX_TOASTS));
         }
       }
-    } catch {
-      setOnline(false);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        // The server answered, so it is online; the token is missing or wrong.
+        setOnline(true);
+        setLocked(true);
+        setMonitors([]);
+        setAlerts([]);
+      } else {
+        setOnline(false);
+      }
     }
   }, []);
 
@@ -90,11 +101,14 @@ export function App() {
     adminToken.set(tokenDraft);
     setToken(tokenDraft.trim());
     setTokenDraft('');
+    void refresh();
   }
 
   function forgetToken() {
     adminToken.clear();
     setToken(null);
+    seenAlerts.current = null;
+    void refresh();
   }
 
   return (
@@ -108,6 +122,12 @@ export function App() {
           {online === null ? 'Connecting…' : online ? 'Server online' : 'Server unreachable'}
         </span>
       </header>
+
+      {locked && (
+        <p className="card muted" role="alert">
+          {token ? 'The access token was rejected. Re-enter it below.' : 'Enter the access token below to load your monitors.'}
+        </p>
+      )}
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
@@ -126,7 +146,7 @@ export function App() {
       <section className="card admin">
         {canAdmin ? (
           <div className="row">
-            <span className="badge badge--live">Admin unlocked</span>
+            <span className="badge badge--live">Unlocked</span>
             <button className="btn btn--ghost" onClick={forgetToken}>
               Forget token
             </button>
@@ -134,13 +154,13 @@ export function App() {
         ) : (
           <form className="row" onSubmit={saveToken}>
             <label className="field grow">
-              <span>Admin token</span>
+              <span>Access token</span>
               <input
                 type="password"
                 autoComplete="off"
                 value={tokenDraft}
                 onChange={(e) => setTokenDraft(e.target.value)}
-                placeholder="Paste ADMIN_TOKEN to change rules"
+                placeholder="Paste ADMIN_TOKEN to unlock"
               />
             </label>
             <button className="btn btn--primary" type="submit" disabled={!tokenDraft.trim()}>

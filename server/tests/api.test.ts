@@ -7,6 +7,7 @@ import { SimulatedFeedAdapter } from '../src/adapters/simulatedFeedAdapter.js';
 import { openDb, Repo } from '../src/db.js';
 import { MonitorService, type MonitorView } from '../src/monitorService.js';
 import { PushService } from '../src/pushService.js';
+import { DEFAULT_PUSH_HOSTS, isAllowedPushEndpoint } from '../src/routes.js';
 import type { Timeframe } from '../src/types/market.js';
 
 const ADMIN = 'test-admin-token-0123456789';
@@ -95,10 +96,37 @@ describe('admin authentication (handoff §6.2)', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('keeps public reads open without a token', async () => {
-    const res = await h.app.inject({ method: 'GET', url: '/api/monitors' });
+  it('requires the token for reads too (single-user app)', async () => {
+    for (const url of ['/api/monitors', '/api/alerts', '/api/chart?symbol=XAUUSD&timeframe=1m']) {
+      expect((await h.app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    }
+    const res = await h.app.inject({ method: 'GET', url: '/api/monitors', headers: ADMIN_HEADERS });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([]);
+  });
+
+  it('requires the token to subscribe or unsubscribe a device', async () => {
+    const payload = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'a', auth: 'b' } };
+    expect((await h.app.inject({ method: 'POST', url: '/api/subscriptions', payload })).statusCode).toBe(401);
+    expect((await h.app.inject({ method: 'DELETE', url: '/api/subscriptions', payload: { endpoint: payload.endpoint } })).statusCode).toBe(401);
+  });
+
+  it('rate limits /api per client', async () => {
+    const limited = await buildApp({
+      service: h.service,
+      chart: new ChartService({ adapter: new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005 }), repo: h.repo, live: () => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }) }),
+      repo: h.repo,
+      push: new PushService(h.repo, { subject: 'mailto:test@example.com', ...vapid }, { warn() {}, error() {}, info() {} }),
+      adminToken: ADMIN,
+      vapidPublicKey: vapid.publicKey,
+      corsOrigins: [],
+      staticDir: null,
+      rateLimitPerMin: 3,
+    });
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++) codes.push((await limited.inject({ method: 'GET', url: '/api/health' })).statusCode);
+    expect(codes).toEqual([200, 200, 200, 429, 429]);
+    await limited.close();
   });
 });
 
@@ -217,7 +245,7 @@ describe('monitor validation & lifecycle', () => {
 
     const del = await h.app.inject({ method: 'DELETE', url: `/api/monitors/${created.id}`, headers: ADMIN_HEADERS });
     expect(del.statusCode).toBe(204);
-    const list = await h.app.inject({ method: 'GET', url: '/api/monitors' });
+    const list = await h.app.inject({ method: 'GET', url: '/api/monitors', headers: ADMIN_HEADERS });
     expect(list.json()).toEqual([]);
   });
 });
@@ -253,13 +281,13 @@ describe('end-to-end through the debug price injector', () => {
     // Crash far below the lower band → NEUTRAL → ARMED_LOWER with no push.
     const armed = (await inject(1850)).json<MonitorView>();
     expect(armed.fsmState).toBe('ARMED_LOWER');
-    expect((await h.app.inject({ method: 'GET', url: '/api/alerts' })).json()).toEqual([]);
+    expect((await h.app.inject({ method: 'GET', url: '/api/alerts', headers: ADMIN_HEADERS })).json()).toEqual([]);
 
     // Spike far above the upper band → fires bullish and arms upper.
     const spiked = (await inject(2850)).json<MonitorView>();
     expect(spiked.fsmState).toBe('ARMED_UPPER');
 
-    const alerts = (await h.app.inject({ method: 'GET', url: '/api/alerts?limit=10' })).json<
+    const alerts = (await h.app.inject({ method: 'GET', url: '/api/alerts?limit=10', headers: ADMIN_HEADERS })).json<
       Array<{ direction: string; symbol: string; triggerPrice: number }>
     >();
     expect(alerts).toHaveLength(1);
@@ -318,19 +346,20 @@ describe('public endpoints', () => {
 
   it('upserts and removes a device push subscription', async () => {
     const payload = {
-      endpoint: 'https://push.example.test/send/abc123',
+      endpoint: 'https://fcm.googleapis.com/fcm/send/abc123',
       keys: { p256dh: 'BPk0e', auth: 'auth-secret' },
     };
-    const created = await h.app.inject({ method: 'POST', url: '/api/subscriptions', payload });
+    const created = await h.app.inject({ method: 'POST', url: '/api/subscriptions', headers: ADMIN_HEADERS, payload });
     expect(created.statusCode).toBe(201);
 
     // Re-subscribing the same endpoint must upsert, not duplicate.
-    await h.app.inject({ method: 'POST', url: '/api/subscriptions', payload });
+    await h.app.inject({ method: 'POST', url: '/api/subscriptions', headers: ADMIN_HEADERS, payload });
     expect(h.repo.countSubscriptions()).toBe(1);
 
     const removed = await h.app.inject({
       method: 'DELETE',
       url: '/api/subscriptions',
+      headers: ADMIN_HEADERS,
       payload: { endpoint: payload.endpoint },
     });
     expect(removed.json()).toEqual({ removed: true });
@@ -340,13 +369,38 @@ describe('public endpoints', () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/subscriptions',
+      headers: ADMIN_HEADERS,
       payload: { endpoint: 'http://insecure.example/x', keys: { p256dh: 'a', auth: 'b' } },
     });
     expect(res.statusCode).toBe(400);
   });
 
+  it('rejects endpoints that are not a known push service', async () => {
+    for (const endpoint of [
+      'https://evil.example.com/hook',
+      'https://fcm.googleapis.com.evil.com/x',
+      'https://fcm.googleapis.com:8443/x',
+      'https://127.0.0.1/x',
+    ]) {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/subscriptions',
+        headers: ADMIN_HEADERS,
+        payload: { endpoint, keys: { p256dh: 'a', auth: 'b' } },
+      });
+      expect(res.statusCode, endpoint).toBe(400);
+    }
+    expect(h.repo.countSubscriptions()).toBe(0);
+  });
+
+  it('accepts vendor subdomains, and extra hosts only when configured', () => {
+    expect(isAllowedPushEndpoint('https://wns2-par02p.notify.windows.com/w/?token=x', DEFAULT_PUSH_HOSTS)).toBe(true);
+    expect(isAllowedPushEndpoint('https://push.example.test/x', DEFAULT_PUSH_HOSTS)).toBe(false);
+    expect(isAllowedPushEndpoint('https://push.example.test/x', [...DEFAULT_PUSH_HOSTS, 'push.example.test'])).toBe(true);
+  });
+
   it('returns 404 for unknown API routes rather than the SPA fallback', async () => {
-    const res = await h.app.inject({ method: 'GET', url: '/api/does-not-exist' });
+    const res = await h.app.inject({ method: 'GET', url: '/api/does-not-exist', headers: ADMIN_HEADERS });
     expect(res.statusCode).toBe(404);
   });
 });

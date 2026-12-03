@@ -13,6 +13,8 @@ export interface Config {
   feedAdapter: FeedAdapterName;
   siftingApiKey: string;
   corsOrigins: string[];
+  /** Additional push-service hostnames allowed for subscriptions (comma-separated in EXTRA_PUSH_HOSTS). */
+  extraPushHosts: string[];
   /** Built client to serve from the same origin (for single-tunnel HTTPS). Null when absent. */
   staticDir: string | null;
   sim: { tickMs: number; volatility: number };
@@ -57,6 +59,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     feedAdapter,
     siftingApiKey,
     corsOrigins: (env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
+    extraPushHosts: (env.EXTRA_PUSH_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
     staticDir: existsSync(resolve(clientDist, 'index.html')) ? clientDist : null,
     sim: {
       tickMs: parseIntEnv(env.SIM_TICK_MS, 1000, 'SIM_TICK_MS'),

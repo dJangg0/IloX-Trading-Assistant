@@ -32,15 +32,17 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
-  admin?: boolean;
+  /** Public routes (health, VAPID key) are called without the token. */
+  public?: boolean;
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.admin) {
+  if (!opts.public) {
+    // Every other /api route is token-protected (single-user app).
     const token = adminToken.get();
-    if (!token) throw new ApiError(401, 'Enter the admin token first');
+    if (!token) throw new ApiError(401, 'Enter the access token first');
     headers['X-Admin-Token'] = token;
   }
 
@@ -61,8 +63,8 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 }
 
 export const api = {
-  health: () => request<Health>('/api/health'),
-  vapidPublicKey: () => request<{ publicKey: string }>('/api/vapid-public-key'),
+  health: () => request<Health>('/api/health', { public: true }),
+  vapidPublicKey: () => request<{ publicKey: string }>('/api/vapid-public-key', { public: true }),
   monitors: () => request<MonitorView[]>('/api/monitors'),
   alerts: (limit = 50) => request<AlertView[]>(`/api/alerts?limit=${limit}`),
   chart: (symbol: string, timeframe: Timeframe, limit = 200) =>
@@ -74,10 +76,10 @@ export const api = {
     request<{ removed: boolean }>('/api/subscriptions', { method: 'DELETE', body: { endpoint } }),
 
   createMonitor: (input: { symbol: string; timeframe: Timeframe; reversionPct?: number }) =>
-    request<MonitorView>('/api/monitors', { method: 'POST', body: input, admin: true }),
+    request<MonitorView>('/api/monitors', { method: 'POST', body: input }),
   updateMonitor: (id: string, patch: { reversionPct?: number; isActive?: boolean }) =>
-    request<MonitorView>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch, admin: true }),
+    request<MonitorView>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
   deleteMonitor: (id: string) =>
-    request<void>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'DELETE', admin: true }),
-  sendTest: () => request<DispatchResult>('/api/notifications/test', { method: 'POST', admin: true }),
+    request<void>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  sendTest: () => request<DispatchResult>('/api/notifications/test', { method: 'POST' }),
 };

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
-import { ChartService, mergeSeries } from '../src/chartService.js';
+import { ChartService, HISTORY_CACHE_MAX, mergeSeries } from '../src/chartService.js';
 import { computeBands, rollingBands } from '../src/bollingerEngine.js';
 import { openDb, Repo } from '../src/db.js';
 import { MonitorService, type LiveTail } from '../src/monitorService.js';
@@ -237,7 +237,7 @@ describe('GET /api/chart', () => {
 
   it('returns chart data for a valid request', async () => {
     const app = await appWith(fakeAdapter(history('XAUUSD', 60)));
-    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=xauusd&timeframe=1m&limit=30' });
+    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=xauusd&timeframe=1m&limit=30', headers: { 'x-admin-token': 'test-admin-token-0123456789' } });
     expect(res.statusCode).toBe(200);
     const body = res.json<{ symbol: string; candles: unknown[]; bands: unknown[] }>();
     expect(body.symbol).toBe('XAUUSD');
@@ -247,8 +247,8 @@ describe('GET /api/chart', () => {
 
   it('rejects an unknown timeframe and an out-of-range limit with 400', async () => {
     const app = await appWith(fakeAdapter(history('XAUUSD', 60)));
-    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=2m' })).statusCode).toBe(400);
-    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m&limit=5000' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=2m', headers: { 'x-admin-token': 'test-admin-token-0123456789' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m&limit=5000', headers: { 'x-admin-token': 'test-admin-token-0123456789' } })).statusCode).toBe(400);
   });
 
   it('returns 502 with the reason when market history is unavailable', async () => {
@@ -257,8 +257,23 @@ describe('GET /api/chart', () => {
         throw new Error('Sifting bars request failed: HTTP 503');
       }),
     );
-    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m' });
+    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m', headers: { 'x-admin-token': 'test-admin-token-0123456789' } });
     expect(res.statusCode).toBe(502);
     expect(res.json<{ error: string }>().error).toContain('HTTP 503');
+  });
+});
+
+describe('ChartService history cache bound', () => {
+  it('evicts the oldest entries so caller-chosen symbols cannot grow memory unboundedly', async () => {
+    const db = openDb(':memory:');
+    const adapter = fakeAdapter(history('XAUUSD', 40));
+    const chart = new ChartService({
+      adapter,
+      repo: new Repo(db),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+    });
+    for (let i = 0; i < HISTORY_CACHE_MAX + 10; i++) await chart.getChart(`SYM${i}`, '1m', 20);
+    expect((chart as unknown as { cache: Map<string, unknown> }).cache.size).toBe(HISTORY_CACHE_MAX);
+    db.close();
   });
 });

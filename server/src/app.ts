@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import type { Repo } from './db.js';
 import { HttpError } from './errors.js';
@@ -15,6 +16,9 @@ export interface AppDeps {
   push: PushService;
   adminToken: string;
   vapidPublicKey: string;
+  extraPushHosts?: string[];
+  /** Max requests per minute per IP on /api. Defaults to 300 (the dashboard polls every few seconds). */
+  rateLimitPerMin?: number;
   corsOrigins: string[];
   /** Directory with the built PWA (index.html). Served same-origin, with SPA fallback. */
   staticDir: string | null;
@@ -28,6 +32,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     origin: deps.corsOrigins.length > 0 ? deps.corsOrigins : false,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'X-Admin-Token'],
+  });
+
+  await app.register(rateLimit, {
+    max: deps.rateLimitPerMin ?? 300,
+    timeWindow: '1 minute',
+    allowList: (req) => !req.url.startsWith('/api/'),
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
@@ -46,6 +56,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     push: deps.push,
     adminToken: deps.adminToken,
     vapidPublicKey: deps.vapidPublicKey,
+    extraPushHosts: deps.extraPushHosts,
   });
 
   if (deps.staticDir) {

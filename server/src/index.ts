@@ -39,6 +39,7 @@ async function main(): Promise<void> {
     push,
     adminToken: config.adminToken,
     vapidPublicKey: config.vapid.publicKey,
+    extraPushHosts: config.extraPushHosts,
     corsOrigins: config.corsOrigins,
     staticDir: config.staticDir,
     logger: true,

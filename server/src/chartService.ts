@@ -8,6 +8,8 @@ import type { Candle, IMarketFeedAdapter, Timeframe } from './types/market.js';
 export const CHART_BB_PERIOD = 20;
 export const CHART_BB_K = 2;
 const HISTORY_TTL_MS = 15_000;
+/** /api/chart is public and the symbol is caller-chosen, so the history cache must be bounded. */
+export const HISTORY_CACHE_MAX = 64;
 
 export interface ChartCandle {
   time: number; // UTC seconds (lightweight-charts convention)
@@ -131,7 +133,13 @@ export class ChartService {
       pending = this.deps.adapter
         .fetchHistoricalCandles(symbol, timeframe, count)
         .then((candles) => {
+          this.cache.delete(key);
           this.cache.set(key, { candles, requested: count, fetchedAt: this.now() });
+          while (this.cache.size > HISTORY_CACHE_MAX) {
+            const oldest = this.cache.keys().next().value;
+            if (oldest === undefined) break;
+            this.cache.delete(oldest);
+          }
           return candles;
         })
         .finally(() => this.inflight.delete(key));
