@@ -11,6 +11,8 @@ export interface MonitorView {
   timeframe: Timeframe;
   isActive: boolean;
   reversionPct: number;
+  bbPeriod: number;
+  bbStdDev: number;
   fsmState: FsmState;
   lastArmedPrice: number | null;
   lastTriggeredAt: string | null;

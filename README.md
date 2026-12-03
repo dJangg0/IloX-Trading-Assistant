@@ -15,7 +15,7 @@ client/   React 19 · Vite · PWA (manifest + sw.js)
 # 1. Server
 cd server
 npm install
-cp -n .env.example .env       # -n: never overwrite an existing .env; then fill ADMIN_TOKEN and the VAPID keys
+cp -n .env.example .env       # -n: never overwrite an existing .env; then fill CLERK_SECRET_KEY and the VAPID keys
 npm run dev                  # http://127.0.0.1:3001
 
 # 2. Client (second terminal)
@@ -25,8 +25,16 @@ npm run dev                  # http://127.0.0.1:5173 (proxies /api to :3001)
 ```
 
 Generate VAPID keys with `npx web-push generate-vapid-keys` and paste them into `server/.env`.
-`ADMIN_TOKEN` is any string of 16+ characters. Paste it into the Admin token field in the app to
-unlock changes; it is kept in localStorage.
+Accounts are handled by [Clerk](https://clerk.com). Put the secret key in `server/.env` as `CLERK_SECRET_KEY`
+(and `CLERK_PUBLISHABLE_KEY`), and the publishable key in `client/.env.local` as `VITE_CLERK_PUBLISHABLE_KEY`.
+Each signed-in user has their own monitors, alerts and push devices, and sets their own band period, width (σ)
+and reversion %. If you are upgrading a single-user database, set `LEGACY_OWNER_ID` to your Clerk user id
+before the first start so your existing monitors are assigned to you.
+
+## Deploying (Render)
+
+`render.yaml` and the `Dockerfile` run the API and the built client as one service with a persistent disk for
+SQLite. Use a paid plan: free web services sleep (missing alerts) and have no persistent disk. Keep one instance.
 
 ## Tests
 
