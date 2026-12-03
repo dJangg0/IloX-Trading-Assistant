@@ -8,10 +8,10 @@ import { openDb, Repo } from '../src/db.js';
 import { MonitorService, type MonitorView } from '../src/monitorService.js';
 import { PushService } from '../src/pushService.js';
 import { DEFAULT_PUSH_HOSTS, isAllowedPushEndpoint } from '../src/routes.js';
+import { ALICE, BOB, authHeader, fakeAuth } from './helpers.js';
 import type { Timeframe } from '../src/types/market.js';
 
-const ADMIN = 'test-admin-token-0123456789';
-const ADMIN_HEADERS = { 'x-admin-token': ADMIN };
+const ADMIN_HEADERS = authHeader(ALICE); // every request below acts as Alice unless stated otherwise
 
 let vapid: { publicKey: string; privateKey: string };
 
@@ -31,13 +31,14 @@ async function harness(): Promise<Harness> {
   const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, { warn() {}, error() {}, info() {} });
   const adapter = new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005, random: seeded(42) });
   const service = new MonitorService({ repo, adapter, push, log: { info() {}, warn() {}, error() {} } });
-  const chart = new ChartService({ adapter, repo, live: (symbol, tf) => service.liveFor(symbol, tf) });
+  const chart = new ChartService({ adapter, repo, live: (userId, symbol, tf) => service.liveFor(userId, symbol, tf) });
   const app = await buildApp({
     service,
     chart,
     repo,
     push,
-    adminToken: ADMIN,
+    auth: fakeAuth,
+    enableDebugRoutes: true,
     vapidPublicKey: vapid.publicKey,
     corsOrigins: [],
     staticDir: null,
@@ -58,17 +59,17 @@ function seeded(seed: number): () => number {
  * `ready` needs history AND a live price (the live price is C_t). Prime one price, then wait for
  * the background history warm-up to finish.
  */
-async function waitForReady(service: MonitorService, id: string, prime?: { symbol: string; timeframe: Timeframe; price: number }): Promise<MonitorView> {
-  if (prime) service.simulatePrice(prime);
+async function waitForReady(service: MonitorService, userId: string, id: string, prime?: { symbol: string; timeframe: Timeframe; price: number }): Promise<MonitorView> {
+  if (prime) service.simulatePrice(userId, prime);
   for (let i = 0; i < 200; i++) {
-    const m = service.listMonitors().find((x) => x.id === id);
+    const m = service.listMonitors(userId).find((x) => x.id === id);
     if (m && m.ready) return m;
     await new Promise((r) => setTimeout(r, 5));
   }
   throw new Error(`monitor ${id} never became ready`);
 }
 
-describe('admin authentication (handoff §6.2)', () => {
+describe('authentication', () => {
   let h: Harness;
   beforeEach(async () => {
     h = await harness();
@@ -77,7 +78,7 @@ describe('admin authentication (handoff §6.2)', () => {
     await h.app.close();
   });
 
-  it('rejects admin calls without a token with 401', async () => {
+  it('rejects calls without a session with 401', async () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/monitors',
@@ -86,17 +87,17 @@ describe('admin authentication (handoff §6.2)', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('rejects admin calls with a wrong token with 403', async () => {
+  it('rejects an invalid or expired session with 401', async () => {
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/monitors',
-      headers: { 'x-admin-token': 'nope' },
+      headers: authHeader('invalid'),
       payload: { symbol: 'XAUUSD', timeframe: '4h' },
     });
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode).toBe(401);
   });
 
-  it('requires the token for reads too (single-user app)', async () => {
+  it('requires a session for reads too', async () => {
     for (const url of ['/api/monitors', '/api/alerts', '/api/chart?symbol=XAUUSD&timeframe=1m']) {
       expect((await h.app.inject({ method: 'GET', url })).statusCode).toBe(401);
     }
@@ -105,7 +106,7 @@ describe('admin authentication (handoff §6.2)', () => {
     expect(res.json()).toEqual([]);
   });
 
-  it('requires the token to subscribe or unsubscribe a device', async () => {
+  it('requires a session to subscribe or unsubscribe a device', async () => {
     const payload = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'a', auth: 'b' } };
     expect((await h.app.inject({ method: 'POST', url: '/api/subscriptions', payload })).statusCode).toBe(401);
     expect((await h.app.inject({ method: 'DELETE', url: '/api/subscriptions', payload: { endpoint: payload.endpoint } })).statusCode).toBe(401);
@@ -117,7 +118,7 @@ describe('admin authentication (handoff §6.2)', () => {
       chart: new ChartService({ adapter: new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005 }), repo: h.repo, live: () => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }) }),
       repo: h.repo,
       push: new PushService(h.repo, { subject: 'mailto:test@example.com', ...vapid }, { warn() {}, error() {}, info() {} }),
-      adminToken: ADMIN,
+      auth: fakeAuth,
       vapidPublicKey: vapid.publicKey,
       corsOrigins: [],
       staticDir: null,
@@ -150,7 +151,7 @@ describe('monitor validation & lifecycle', () => {
     const body = res.json<MonitorView>();
     expect(body).toMatchObject({ symbol: 'XAUUSD', timeframe: '4h', reversionPct: 0.85, fsmState: 'NEUTRAL' });
 
-    const ready = await waitForReady(h.service, body.id, { symbol: 'XAUUSD', timeframe: '4h', price: 2350 });
+    const ready = await waitForReady(h.service, ALICE, body.id, { symbol: 'XAUUSD', timeframe: '4h', price: 2350 });
     expect(ready.upper).toBeGreaterThan(ready.middle!);
     expect(ready.lower).toBeLessThan(ready.middle!);
     expect(ready.tBull).toBeGreaterThan(ready.lower!);
@@ -268,7 +269,7 @@ describe('end-to-end through the debug price injector', () => {
         payload: { symbol: 'XAUUSD', timeframe: '4h' },
       })
     ).json<MonitorView>();
-    await waitForReady(h.service, created.id, { symbol: 'XAUUSD', timeframe: '4h', price: 2350 });
+    await waitForReady(h.service, ALICE, created.id, { symbol: 'XAUUSD', timeframe: '4h', price: 2350 });
 
     const inject = (price: number) =>
       h.app.inject({

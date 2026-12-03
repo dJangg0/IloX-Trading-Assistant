@@ -39,6 +39,12 @@ export const FLAT_MARKET_EPSILON = 1e-8;
 export const MIN_REVERSION_PCT = 0.1;
 export const MAX_REVERSION_PCT = 1.0;
 export const DEFAULT_REVERSION_PCT = 0.85;
+export const MIN_BB_PERIOD = 5;
+export const MAX_BB_PERIOD = 100;
+export const DEFAULT_BB_PERIOD = 20;
+export const MIN_BB_STD_DEV = 0.5;
+export const MAX_BB_STD_DEV = 4;
+export const DEFAULT_BB_STD_DEV = 2;
 
 /**
  * Bollinger bands over `closes` (a window that already includes the live price as its last element).
@@ -156,4 +162,14 @@ export function retracementFraction(
 
 export function isValidReversionPct(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= MIN_REVERSION_PCT && value <= MAX_REVERSION_PCT;
+}
+
+/** Band look-back, in candles (the window is `period − 1` closed candles plus the live price). */
+export function isValidBbPeriod(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= MIN_BB_PERIOD && value <= MAX_BB_PERIOD;
+}
+
+/** Band width k in `M ± k·σ`. */
+export function isValidBbStdDev(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= MIN_BB_STD_DEV && value <= MAX_BB_STD_DEV;
 }

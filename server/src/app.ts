@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
+import type { AuthVerifier } from './auth.js';
 import type { Repo } from './db.js';
 import { HttpError } from './errors.js';
 import type { ChartService } from './chartService.js';
@@ -14,10 +15,11 @@ export interface AppDeps {
   chart: ChartService;
   repo: Repo;
   push: PushService;
-  adminToken: string;
+  auth: AuthVerifier;
+  enableDebugRoutes?: boolean;
   vapidPublicKey: string;
   extraPushHosts?: string[];
-  /** Max requests per minute per IP on /api. Defaults to 300 (the dashboard polls every few seconds). */
+  /** Max requests per minute per user (per IP for public routes) on /api. Defaults to 300 (the dashboard polls every few seconds). */
   rateLimitPerMin?: number;
   corsOrigins: string[];
   /** Directory with the built PWA (index.html). Served same-origin, with SPA fallback. */
@@ -31,12 +33,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(cors, {
     origin: deps.corsOrigins.length > 0 ? deps.corsOrigins : false,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'X-Admin-Token'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
   await app.register(rateLimit, {
     max: deps.rateLimitPerMin ?? 300,
     timeWindow: '1 minute',
+    // Runs after authentication (preHandler), so the key can be the user id instead of a shared IP.
+    hook: 'preHandler',
+    keyGenerator: (req) => req.userId || req.ip,
     allowList: (req) => !req.url.startsWith('/api/'),
   });
 
@@ -54,7 +59,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     chart: deps.chart,
     repo: deps.repo,
     push: deps.push,
-    adminToken: deps.adminToken,
+    auth: deps.auth,
+    enableDebugRoutes: deps.enableDebugRoutes,
     vapidPublicKey: deps.vapidPublicKey,
     extraPushHosts: deps.extraPushHosts,
   });

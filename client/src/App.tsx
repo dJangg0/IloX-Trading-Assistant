@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { SignInButton, SignUpButton, UserButton, useAuth } from '@clerk/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddMonitorForm } from './components/AddMonitorForm';
 import { AlertHistory } from './components/AlertHistory';
 import { ChartPanel } from './components/ChartPanel';
@@ -7,7 +8,8 @@ import { InstallCard } from './components/InstallCard';
 import { IosInstallGuide } from './components/IosInstallGuide';
 import { MonitorCard } from './components/MonitorCard';
 import { PushSetupCard } from './components/PushSetupCard';
-import { ApiError, adminToken, api } from './lib/api';
+import { StrategyGuide } from './components/StrategyGuide';
+import { ApiError, api, setTokenGetter } from './lib/api';
 import { findNewAlerts, toToast, type ToastData } from './lib/alerts';
 import { requiresHomeScreenInstall } from './lib/push';
 import { TIMEFRAMES, type AlertView, type MonitorView, type Timeframe } from './lib/types';
@@ -29,17 +31,60 @@ function initialChart(): { symbol: string; timeframe: Timeframe } {
   };
 }
 
+/** Auth gate: signed-out visitors see the strategy and a sign-in prompt; data is only requested after sign-in. */
 export function App() {
+  const { isLoaded, isSignedIn } = useAuth();
+  if (!isLoaded) {
+    return (
+      <div className="shell">
+        <p className="muted">Loading…</p>
+      </div>
+    );
+  }
+  return isSignedIn ? <Dashboard /> : <Landing />;
+}
+
+function Landing() {
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div>
+          <h1>BandAlert</h1>
+          <p className="muted small">Bollinger reversion alerts, tuned by you</p>
+        </div>
+      </header>
+      <section className="card landing">
+        <h2>Get alerted when price snaps back</h2>
+        <p className="muted">
+          Watch commodities like gold on the timeframe you choose, set your own band and reversion settings, and get a push notification
+          when a stretched price starts reverting.
+        </p>
+        <div className="row">
+          <SignUpButton mode="modal">
+            <button className="btn btn--primary">Create account</button>
+          </SignUpButton>
+          <SignInButton mode="modal">
+            <button className="btn btn--ghost">Sign in</button>
+          </SignInButton>
+        </div>
+      </section>
+      <StrategyGuide defaultOpen />
+    </div>
+  );
+}
+
+function Dashboard() {
+  const { getToken } = useAuth();
+  // Set during render so the very first poll already carries the session token.
+  setTokenGetter(() => getToken());
   const [monitors, setMonitors] = useState<MonitorView[]>([]);
   const [alerts, setAlerts] = useState<AlertView[]>([]);
   const [toasts, setToasts] = useState<ToastData[]>([]);
   // null until the first load. Alerts already in history at load time must not pop up.
   const seenAlerts = useRef<Set<string> | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
-  // True when the server rejected (or we lack) the access token: data is hidden until it is entered.
+  // True when the server rejected the session (e.g. it expired): Clerk renews it, so the next poll recovers.
   const [locked, setLocked] = useState(false);
-  const [token, setToken] = useState<string | null>(adminToken.get());
-  const [tokenDraft, setTokenDraft] = useState('');
   const [initial] = useState(initialChart);
   const [chartSymbol, setChartSymbol] = useState(initial.symbol);
   const [chartTimeframe, setChartTimeframe] = useState<Timeframe>(initial.timeframe);
@@ -65,7 +110,7 @@ export function App() {
       }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        // The server answered, so it is online; the token is missing or wrong.
+        // The server answered, so it is online; the session was rejected.
         setOnline(true);
         setLocked(true);
         setMonitors([]);
@@ -92,31 +137,17 @@ export function App() {
 
   const dismissToast = useCallback((id: string) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
 
-  const canAdmin = token !== null;
   const symbolOptions = [...new Set([...monitors.map((m) => m.symbol), ...SUGGESTED_SYMBOLS])];
-
-  function saveToken(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!tokenDraft.trim()) return;
-    adminToken.set(tokenDraft);
-    setToken(tokenDraft.trim());
-    setTokenDraft('');
-    void refresh();
-  }
-
-  function forgetToken() {
-    adminToken.clear();
-    setToken(null);
-    seenAlerts.current = null;
-    void refresh();
-  }
 
   return (
     <div className="shell">
       <header className="topbar">
         <div>
           <h1>BandAlert</h1>
-          <p className="muted small">Bollinger reversion monitor · 20 / 2σ</p>
+          <p className="muted small">Bollinger reversion monitor</p>
+        </div>
+        <div className="topbar__right">
+          <UserButton />
         </div>
         <span className={`conn ${online === false ? 'conn--down' : online ? 'conn--up' : ''}`}>
           {online === null ? 'Connecting…' : online ? 'Server online' : 'Server unreachable'}
@@ -125,7 +156,7 @@ export function App() {
 
       {locked && (
         <p className="card muted" role="alert">
-          {token ? 'The access token was rejected. Re-enter it below.' : 'Enter the access token below to load your monitors.'}
+          Your session expired or was rejected. Reload the page or sign in again.
         </p>
       )}
 
@@ -143,41 +174,16 @@ export function App() {
       <InstallCard />
       {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
 
-      <section className="card admin">
-        {canAdmin ? (
-          <div className="row">
-            <span className="badge badge--live">Unlocked</span>
-            <button className="btn btn--ghost" onClick={forgetToken}>
-              Forget token
-            </button>
-          </div>
-        ) : (
-          <form className="row" onSubmit={saveToken}>
-            <label className="field grow">
-              <span>Access token</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={tokenDraft}
-                onChange={(e) => setTokenDraft(e.target.value)}
-                placeholder="Paste ADMIN_TOKEN to unlock"
-              />
-            </label>
-            <button className="btn btn--primary" type="submit" disabled={!tokenDraft.trim()}>
-              Unlock
-            </button>
-          </form>
-        )}
-      </section>
+      <StrategyGuide />
 
-      {canAdmin && <AddMonitorForm onCreated={() => void refresh()} />}
+      <AddMonitorForm onCreated={() => void refresh()} />
 
       <section className="monitors" aria-label="Monitors">
         {monitors.length === 0 && online !== false && (
-          <p className="muted">No monitors yet{canAdmin ? '. Add one above.' : '.'}</p>
+          <p className="muted">No monitors yet. Add one above.</p>
         )}
         {monitors.map((m) => (
-          <MonitorCard key={m.id} monitor={m} canAdmin={canAdmin} onChanged={() => void refresh()} />
+          <MonitorCard key={m.id} monitor={m} onChanged={() => void refresh()} />
         ))}
       </section>
 

@@ -8,6 +8,7 @@ import { PushService } from '../src/pushService.js';
 import type { Candle, IMarketFeedAdapter, Timeframe } from '../src/types/market.js';
 import { TIMEFRAME_MS } from '../src/types/market.js';
 import webpush from 'web-push';
+import { ALICE, authHeader, fakeAuth } from './helpers.js';
 
 const MIN = 60_000;
 const bucketNow = (tf: Timeframe, ms = Date.now()) => Math.floor(ms / TIMEFRAME_MS[tf]) * TIMEFRAME_MS[tf];
@@ -82,7 +83,7 @@ describe('ChartService.getChart', () => {
       live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
     });
 
-    const res = await chart.getChart('XAUUSD', '1m', 20);
+    const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
 
     expect(res.candles).toHaveLength(20);
     expect(res.bands).toHaveLength(20); // every shown candle has a full 20-close window behind it
@@ -112,7 +113,7 @@ describe('ChartService.getChart', () => {
       }),
     });
 
-    const res = await chart.getChart('XAUUSD', '1m', 20);
+    const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
     expect(res.candles.at(-1)!.time).toBe(activeOpen / 1000);
     expect(res.candles.at(-1)!.close).toBe(108);
     expect(res.live).toEqual({ price: 108, feedStatus: 'LIVE' });
@@ -123,9 +124,10 @@ describe('ChartService.getChart', () => {
     const data = history('XAUUSD', 40);
     const db = openDb(':memory:');
     const repo = new Repo(db);
-    repo.insertRule({ id: 'r1', symbol: 'XAUUSD', timeframe: '1m', bbPeriod: 20, bbStdDev: 2, reversionPct: 0.85 });
+    repo.insertRule({ id: 'r1', userId: ALICE, symbol: 'XAUUSD', timeframe: '1m', bbPeriod: 20, bbStdDev: 2, reversionPct: 0.85 });
     repo.insertAlert({
       id: 'a1',
+      userId: ALICE,
       ruleId: 'r1',
       symbol: 'XAUUSD',
       timeframe: '1m',
@@ -152,6 +154,8 @@ describe('ChartService.getChart', () => {
       lower: 99,
       tBull: 99.85,
       tBear: 100.15,
+      bbPeriod: 20,
+      bbStdDev: 2,
       feedStatus: 'LIVE' as const,
     };
     const chart = new ChartService({
@@ -160,7 +164,7 @@ describe('ChartService.getChart', () => {
       live: (): LiveTail => ({ closed: [], active: null, price: 100, feedStatus: 'LIVE', monitor }),
     });
 
-    const res = await chart.getChart('XAUUSD', '1m', 20);
+    const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
 
     expect(res.triggers).toEqual({ monitorId: 'r1', reversionPct: 0.85, fsmState: 'ARMED_LOWER', tBull: 99.85, tBear: 100.15 });
     // The alert was created "now", which falls in the current bucket.
@@ -184,10 +188,10 @@ describe('ChartService.getChart', () => {
       live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
     });
 
-    await chart.getChart('XAUUSD', '1m', 20);
+    await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
     clock += 60_000; // past the 15 s cache TTL
     failing = true;
-    const res = await chart.getChart('XAUUSD', '1m', 20);
+    const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
 
     expect(res.historyStale).toBe(true);
     expect(res.candles).toHaveLength(20);
@@ -203,7 +207,7 @@ describe('ChartService.getChart', () => {
       repo: new Repo(db),
       live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
     });
-    await expect(chart.getChart('XAUUSD', '1m', 20)).rejects.toThrow('vendor down');
+    await expect(chart.getChart(ALICE, 'XAUUSD', '1m', 20)).rejects.toThrow('vendor down');
     db.close();
   });
 });
@@ -220,13 +224,13 @@ describe('GET /api/chart', () => {
     const vapid = webpush.generateVAPIDKeys();
     const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quietLog);
     const service = new MonitorService({ repo, adapter, push, log: quietLog });
-    const chart = new ChartService({ adapter, repo, live: (s, tf) => service.liveFor(s, tf) });
+    const chart = new ChartService({ adapter, repo, live: (u, s, tf) => service.liveFor(u, s, tf) });
     const app = await buildApp({
       service,
       chart,
       repo,
       push,
-      adminToken: 'test-admin-token-0123456789',
+      auth: fakeAuth,
       vapidPublicKey: vapid.publicKey,
       corsOrigins: [],
       staticDir: null,
@@ -237,7 +241,7 @@ describe('GET /api/chart', () => {
 
   it('returns chart data for a valid request', async () => {
     const app = await appWith(fakeAdapter(history('XAUUSD', 60)));
-    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=xauusd&timeframe=1m&limit=30', headers: { 'x-admin-token': 'test-admin-token-0123456789' } });
+    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=xauusd&timeframe=1m&limit=30', headers: authHeader(ALICE) });
     expect(res.statusCode).toBe(200);
     const body = res.json<{ symbol: string; candles: unknown[]; bands: unknown[] }>();
     expect(body.symbol).toBe('XAUUSD');
@@ -247,8 +251,8 @@ describe('GET /api/chart', () => {
 
   it('rejects an unknown timeframe and an out-of-range limit with 400', async () => {
     const app = await appWith(fakeAdapter(history('XAUUSD', 60)));
-    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=2m', headers: { 'x-admin-token': 'test-admin-token-0123456789' } })).statusCode).toBe(400);
-    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m&limit=5000', headers: { 'x-admin-token': 'test-admin-token-0123456789' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=2m', headers: authHeader(ALICE) })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m&limit=5000', headers: authHeader(ALICE) })).statusCode).toBe(400);
   });
 
   it('returns 502 with the reason when market history is unavailable', async () => {
@@ -257,7 +261,7 @@ describe('GET /api/chart', () => {
         throw new Error('Sifting bars request failed: HTTP 503');
       }),
     );
-    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m', headers: { 'x-admin-token': 'test-admin-token-0123456789' } });
+    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m', headers: authHeader(ALICE) });
     expect(res.statusCode).toBe(502);
     expect(res.json<{ error: string }>().error).toContain('HTTP 503');
   });
@@ -272,8 +276,31 @@ describe('ChartService history cache bound', () => {
       repo: new Repo(db),
       live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
     });
-    for (let i = 0; i < HISTORY_CACHE_MAX + 10; i++) await chart.getChart(`SYM${i}`, '1m', 20);
+    for (let i = 0; i < HISTORY_CACHE_MAX + 10; i++) await chart.getChart(ALICE, `SYM${i}`, '1m', 20);
     expect((chart as unknown as { cache: Map<string, unknown> }).cache.size).toBe(HISTORY_CACHE_MAX);
+    db.close();
+  });
+});
+
+describe('ChartService per-user band settings', () => {
+  it("draws bands with the caller's own period and width, not the 20 / 2σ default", async () => {
+    const data = history('XAUUSD', 60);
+    const db = openDb(':memory:');
+    const monitor = {
+      id: 'r1', symbol: 'XAUUSD', timeframe: '1m' as const, isActive: true, reversionPct: 0.85, bbPeriod: 10, bbStdDev: 1.5,
+      fsmState: 'NEUTRAL' as const, lastArmedPrice: null, lastTriggeredAt: null, ready: true, price: 100,
+      upper: null, middle: null, lower: null, tBull: null, tBear: null, feedStatus: 'LIVE' as const,
+    };
+    const chart = new ChartService({
+      adapter: fakeAdapter(data),
+      repo: new Repo(db),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'LIVE', monitor }),
+    });
+
+    const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
+    const closes = data.map((c) => c.close);
+    const expected = computeBands(closes.slice(-10), 1.5);
+    expect(res.bands.at(-1)).toMatchObject({ upper: expected.upper, middle: expected.middle, lower: expected.lower });
     db.close();
   });
 });

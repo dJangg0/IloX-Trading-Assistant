@@ -2,7 +2,7 @@
 node_modules/
 dist/
 
-# Secrets and local data (server/.env holds ADMIN_TOKEN, VAPID keys and the Sifting key)
+# Secrets and local data (server/.env holds CLERK_SECRET_KEY, VAPID keys and the Sifting key)
 .env
 .env.*
 !.env.example

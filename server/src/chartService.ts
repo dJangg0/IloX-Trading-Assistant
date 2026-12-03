@@ -1,14 +1,11 @@
-import { rollingBands, type Direction, type FsmState } from './bollingerEngine.js';
+import { DEFAULT_BB_PERIOD, DEFAULT_BB_STD_DEV, rollingBands, type Direction, type FsmState } from './bollingerEngine.js';
 import { bucketOpenMs } from './candleManager.js';
 import type { Repo } from './db.js';
 import type { FeedStatus, LiveTail, MonitorView } from './monitorService.js';
 import type { Candle, IMarketFeedAdapter, Timeframe } from './types/market.js';
 
-/** Same parameters as the monitors, so the chart shows exactly what the engine evaluates. */
-export const CHART_BB_PERIOD = 20;
-export const CHART_BB_K = 2;
 const HISTORY_TTL_MS = 15_000;
-/** /api/chart is public and the symbol is caller-chosen, so the history cache must be bounded. */
+/** The symbol is caller-chosen, so the shared vendor-history cache must be bounded. */
 export const HISTORY_CACHE_MAX = 64;
 
 export interface ChartCandle {
@@ -55,7 +52,7 @@ export interface ChartResponse {
 export interface ChartDeps {
   adapter: IMarketFeedAdapter;
   repo: Repo;
-  live: (symbol: string, timeframe: Timeframe) => LiveTail;
+  live: (userId: string, symbol: string, timeframe: Timeframe) => LiveTail;
   now?: () => number;
 }
 
@@ -67,7 +64,9 @@ interface CacheEntry {
 
 /**
  * Builds the chart payload: vendor history merged with the live tail (for monitored pairs), Bollinger
- * bands over the merged series, the monitor's trigger levels, and alert markers.
+ * bands over the merged series, the monitor's trigger levels, and alert markers. Bands use the caller's own
+ * monitor settings for the pair (default 20 / 2σ when they have none), so the chart shows what the engine
+ * evaluates for them. Vendor history is market data and is shared between users; markers are per user.
  */
 export class ChartService {
   private readonly cache = new Map<string, CacheEntry>();
@@ -78,17 +77,19 @@ export class ChartService {
     this.now = deps.now ?? (() => Date.now());
   }
 
-  async getChart(symbol: string, timeframe: Timeframe, limit: number): Promise<ChartResponse> {
-    const live = this.deps.live(symbol, timeframe);
+  async getChart(userId: string, symbol: string, timeframe: Timeframe, limit: number): Promise<ChartResponse> {
+    const live = this.deps.live(userId, symbol, timeframe);
+    const period = live.monitor?.bbPeriod ?? DEFAULT_BB_PERIOD;
+    const k = live.monitor?.bbStdDev ?? DEFAULT_BB_STD_DEV;
 
-    // Fetch extra history so the first displayed candle already has a full 20-close window.
-    const { candles: history, stale } = await this.history(symbol, timeframe, limit + CHART_BB_PERIOD);
+    // Fetch extra history so the first displayed candle already has a full window.
+    const { candles: history, stale } = await this.history(symbol, timeframe, limit + period);
     const merged = mergeSeries(history, live);
 
     const bands = rollingBands(
       merged.map((c) => c.close),
-      CHART_BB_PERIOD,
-      CHART_BB_K,
+      period,
+      k,
     );
 
     const start = Math.max(0, merged.length - limit);
@@ -115,7 +116,7 @@ export class ChartService {
       })),
       bands: bandSeries,
       triggers: live.monitor ? triggersOf(live.monitor) : null,
-      alerts: this.alertsFor(symbol, timeframe, firstShownMs),
+      alerts: this.alertsFor(userId, symbol, timeframe, firstShownMs),
       live: { price: live.price, feedStatus: live.feedStatus },
     };
   }
@@ -154,9 +155,9 @@ export class ChartService {
     }
   }
 
-  private alertsFor(symbol: string, timeframe: Timeframe, fromMs: number): ChartAlert[] {
+  private alertsFor(userId: string, symbol: string, timeframe: Timeframe, fromMs: number): ChartAlert[] {
     return this.deps.repo
-      .listAlertsFor(symbol, timeframe, 200)
+      .listAlertsFor(userId, symbol, timeframe, 200)
       .map((a) => ({
         id: a.id,
         time: toSec(bucketOpenMs(parseSqliteUtc(a.createdAt), timeframe)),
