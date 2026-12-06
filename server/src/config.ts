@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { DEFAULT_LEGACY_OWNER_ID } from './db.js';
 import type { VapidConfig } from './pushService.js';
 
 export type FeedAdapterName = 'simulated' | 'sifting' | 'custom';
@@ -7,12 +8,19 @@ export type FeedAdapterName = 'simulated' | 'sifting' | 'custom';
 export interface Config {
   port: number;
   host: string;
-  adminToken: string;
+  clerkSecretKey: string;
+  /** Optional allowlist of page origins accepted in the session token's `azp` claim (CLERK_AUTHORIZED_PARTIES). */
+  clerkAuthorizedParties: string[];
+  /** Owner of rules/alerts/subscriptions created before multi-user support. */
+  legacyOwnerId: string;
+  enableDebugRoutes: boolean;
   vapid: VapidConfig;
   dbPath: string;
   feedAdapter: FeedAdapterName;
   siftingApiKey: string;
   corsOrigins: string[];
+  /** Additional push-service hostnames allowed for subscriptions (comma-separated in EXTRA_PUSH_HOSTS). */
+  extraPushHosts: string[];
   /** Built client to serve from the same origin (for single-tunnel HTTPS). Null when absent. */
   staticDir: string | null;
   sim: { tickMs: number; volatility: number };
@@ -21,9 +29,9 @@ export interface Config {
 export class ConfigError extends Error {}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const adminToken = env.ADMIN_TOKEN ?? '';
-  if (adminToken.length < 16) {
-    throw new ConfigError('ADMIN_TOKEN is required and must be at least 16 characters. See server/.env.example.');
+  const clerkSecretKey = env.CLERK_SECRET_KEY ?? '';
+  if (!clerkSecretKey) {
+    throw new ConfigError('CLERK_SECRET_KEY is required (Clerk Dashboard → API keys). See server/.env.example.');
   }
 
   const publicKey = env.VAPID_PUBLIC_KEY ?? '';
@@ -47,7 +55,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: parseIntEnv(env.PORT, 3001, 'PORT'),
     host: env.HOST ?? '127.0.0.1',
-    adminToken,
+    clerkSecretKey,
+    clerkAuthorizedParties: (env.CLERK_AUTHORIZED_PARTIES ?? '').split(',').map((o) => o.trim()).filter(Boolean),
+    legacyOwnerId: env.LEGACY_OWNER_ID?.trim() || DEFAULT_LEGACY_OWNER_ID,
+    enableDebugRoutes: env.ENABLE_DEBUG_ROUTES === 'true',
     vapid: {
       subject: env.VAPID_SUBJECT ?? 'mailto:bandalert@example.com',
       publicKey,
@@ -57,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     feedAdapter,
     siftingApiKey,
     corsOrigins: (env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
+    extraPushHosts: (env.EXTRA_PUSH_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
     staticDir: existsSync(resolve(clientDist, 'index.html')) ? clientDist : null,
     sim: {
       tickMs: parseIntEnv(env.SIM_TICK_MS, 1000, 'SIM_TICK_MS'),

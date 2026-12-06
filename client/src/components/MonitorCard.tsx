@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { fmtPrice, fmtTime } from '../lib/format';
+import { BB_PERIOD, BB_STD_DEV, validPeriod, validStdDev } from '../lib/strategy';
 import type { FsmState, MonitorView } from '../lib/types';
 
 interface Props {
   monitor: MonitorView;
-  canAdmin: boolean;
   onChanged: () => void;
 }
 
@@ -15,8 +15,10 @@ const FSM_LABEL: Record<FsmState, string> = {
   ARMED_UPPER: 'Armed · upper band touched',
 };
 
-export function MonitorCard({ monitor: m, canAdmin, onChanged }: Props) {
+export function MonitorCard({ monitor: m, onChanged }: Props) {
   const [draftPct, setDraftPct] = useState(Math.round(m.reversionPct * 100));
+  const [draftPeriod, setDraftPeriod] = useState(m.bbPeriod);
+  const [draftStdDev, setDraftStdDev] = useState(m.bbStdDev);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -26,6 +28,12 @@ export function MonitorCard({ monitor: m, canAdmin, onChanged }: Props) {
   useEffect(() => {
     if (!dragging.current) setDraftPct(Math.round(m.reversionPct * 100));
   }, [m.reversionPct]);
+
+  useEffect(() => setDraftPeriod(m.bbPeriod), [m.bbPeriod]);
+  useEffect(() => setDraftStdDev(m.bbStdDev), [m.bbStdDev]);
+
+  const bandsDirty = draftPeriod !== m.bbPeriod || draftStdDev !== m.bbStdDev;
+  const bandsValid = validPeriod(draftPeriod) && validStdDev(draftStdDev);
 
   const r = draftPct / 100;
   const hasBands = m.upper !== null && m.middle !== null && m.lower !== null;
@@ -61,7 +69,10 @@ export function MonitorCard({ monitor: m, canAdmin, onChanged }: Props) {
       <header className="monitor__head">
         <div>
           <h2 className="monitor__symbol">
-            {m.symbol} <span className="chip">{m.timeframe}</span>
+            {m.symbol} <span className="chip">{m.timeframe}</span>{' '}
+            <span className="chip" title="Band period / width">
+              {m.bbPeriod} · {m.bbStdDev}σ
+            </span>
           </h2>
           <div className="badges">
             <span className={`badge ${m.feedStatus === 'LIVE' ? 'badge--live' : 'badge--paused'}`}>
@@ -113,7 +124,7 @@ export function MonitorCard({ monitor: m, canAdmin, onChanged }: Props) {
           max={100}
           step={1}
           value={draftPct}
-          disabled={!canAdmin || busy}
+          disabled={busy}
           onChange={(e) => setDraftPct(Number(e.target.value))}
           onPointerDown={() => (dragging.current = true)}
           onPointerUp={commitThreshold}
@@ -130,26 +141,59 @@ export function MonitorCard({ monitor: m, canAdmin, onChanged }: Props) {
         {m.lastTriggeredAt && <p className="muted small">Last fired {fmtTime(m.lastTriggeredAt)}</p>}
       </div>
 
-      {canAdmin && (
-        <footer className="actions">
-          <button
-            className="btn btn--ghost"
+      <div className="settings-grid settings-grid--card">
+        <label className="field">
+          <span>Band period</span>
+          <input
+            type="number"
+            min={BB_PERIOD.min}
+            max={BB_PERIOD.max}
+            step={1}
+            value={draftPeriod}
             disabled={busy}
-            onClick={() => void run(() => api.updateMonitor(m.id, { isActive: !m.isActive }))}
-          >
-            {m.isActive ? 'Pause' : 'Resume'}
+            onChange={(e) => setDraftPeriod(Number(e.target.value))}
+          />
+        </label>
+        <label className="field">
+          <span>Width (σ)</span>
+          <input
+            type="number"
+            min={BB_STD_DEV.min}
+            max={BB_STD_DEV.max}
+            step={BB_STD_DEV.step}
+            value={draftStdDev}
+            disabled={busy}
+            onChange={(e) => setDraftStdDev(Number(e.target.value))}
+          />
+        </label>
+        <button
+          className="btn btn--ghost"
+          disabled={busy || !bandsDirty || !bandsValid}
+          onClick={() => void run(() => api.updateMonitor(m.id, { bbPeriod: draftPeriod, bbStdDev: draftStdDev }))}
+        >
+          Apply
+        </button>
+      </div>
+      {bandsDirty && bandsValid && <p className="muted small">Applying new bands restarts this monitor from Neutral.</p>}
+
+      <footer className="actions">
+        <button
+          className="btn btn--ghost"
+          disabled={busy}
+          onClick={() => void run(() => api.updateMonitor(m.id, { isActive: !m.isActive }))}
+        >
+          {m.isActive ? 'Pause' : 'Resume'}
+        </button>
+        {confirmingDelete ? (
+          <button className="btn btn--danger" disabled={busy} onClick={() => void run(() => api.deleteMonitor(m.id))}>
+            Confirm delete
           </button>
-          {confirmingDelete ? (
-            <button className="btn btn--danger" disabled={busy} onClick={() => void run(() => api.deleteMonitor(m.id))}>
-              Confirm delete
-            </button>
-          ) : (
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setConfirmingDelete(true)}>
-              Delete
-            </button>
-          )}
-        </footer>
-      )}
+        ) : (
+          <button className="btn btn--ghost" disabled={busy} onClick={() => setConfirmingDelete(true)}>
+            Delete
+          </button>
+        )}
+      </footer>
 
       {error && <p className="error small">{error}</p>}
     </article>

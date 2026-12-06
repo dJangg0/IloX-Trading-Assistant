@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildApp } from './app.js';
+import { ClerkAuthVerifier } from './auth.js';
 import { SimulatedFeedAdapter } from './adapters/simulatedFeedAdapter.js';
 import { CustomFeedAdapter } from './adapters/customFeedAdapter.js';
 import { SiftingFeedAdapter } from './adapters/siftingFeedAdapter.js';
@@ -23,12 +24,12 @@ function createAdapter(config: Config): IMarketFeedAdapter {
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const db: Db = openDb(config.dbPath);
+  const db: Db = openDb(config.dbPath, { legacyOwnerId: config.legacyOwnerId });
   const repo = new Repo(db);
   const push = new PushService(repo, config.vapid);
   const adapter = createAdapter(config);
   const service = new MonitorService({ repo, adapter, push });
-  const chart = new ChartService({ adapter, repo, live: (symbol, tf) => service.liveFor(symbol, tf) });
+  const chart = new ChartService({ adapter, repo, live: (userId, symbol, tf) => service.liveFor(userId, symbol, tf) });
 
   await service.start();
 
@@ -37,8 +38,10 @@ async function main(): Promise<void> {
     chart,
     repo,
     push,
-    adminToken: config.adminToken,
+    auth: new ClerkAuthVerifier(config.clerkSecretKey, config.clerkAuthorizedParties),
+    enableDebugRoutes: config.enableDebugRoutes,
     vapidPublicKey: config.vapid.publicKey,
+    extraPushHosts: config.extraPushHosts,
     corsOrigins: config.corsOrigins,
     staticDir: config.staticDir,
     logger: true,

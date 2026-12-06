@@ -1,23 +1,19 @@
 import type { AlertView, ChartResponse, DispatchResult, Health, MonitorView, Timeframe } from './types';
 
-const ADMIN_TOKEN_KEY = 'bandalert.adminToken';
+type TokenGetter = () => Promise<string | null>;
+let getToken: TokenGetter = async () => null;
 
-/** Admin token is stored in localStorage on first login (handoff §6.2). */
-export const adminToken = {
-  get(): string | null {
-    try {
-      return localStorage.getItem(ADMIN_TOKEN_KEY);
-    } catch {
-      return null;
-    }
-  },
-  set(token: string): void {
-    localStorage.setItem(ADMIN_TOKEN_KEY, token.trim());
-  },
-  clear(): void {
-    localStorage.removeItem(ADMIN_TOKEN_KEY);
-  },
-};
+/** Wired to Clerk's `getToken` once the user is signed in. Tokens are short-lived, so one is fetched per request. */
+export function setTokenGetter(fn: TokenGetter): void {
+  getToken = fn;
+}
+
+/** The three strategy settings each user controls per monitor. */
+export interface MonitorSettingsInput {
+  reversionPct?: number;
+  bbPeriod?: number;
+  bbStdDev?: number;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -32,16 +28,17 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
-  admin?: boolean;
+  /** Public routes (health, VAPID key) are called without the token. */
+  public?: boolean;
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.admin) {
-    const token = adminToken.get();
-    if (!token) throw new ApiError(401, 'Enter the admin token first');
-    headers['X-Admin-Token'] = token;
+  if (!opts.public) {
+    const token = await getToken();
+    if (!token) throw new ApiError(401, 'Sign in to continue');
+    headers['Authorization'] = `Bearer ${token}`;
   }
 
   const res = await fetch(path, {
@@ -61,8 +58,8 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 }
 
 export const api = {
-  health: () => request<Health>('/api/health'),
-  vapidPublicKey: () => request<{ publicKey: string }>('/api/vapid-public-key'),
+  health: () => request<Health>('/api/health', { public: true }),
+  vapidPublicKey: () => request<{ publicKey: string }>('/api/vapid-public-key', { public: true }),
   monitors: () => request<MonitorView[]>('/api/monitors'),
   alerts: (limit = 50) => request<AlertView[]>(`/api/alerts?limit=${limit}`),
   chart: (symbol: string, timeframe: Timeframe, limit = 200) =>
@@ -73,11 +70,11 @@ export const api = {
   unsubscribe: (endpoint: string) =>
     request<{ removed: boolean }>('/api/subscriptions', { method: 'DELETE', body: { endpoint } }),
 
-  createMonitor: (input: { symbol: string; timeframe: Timeframe; reversionPct?: number }) =>
-    request<MonitorView>('/api/monitors', { method: 'POST', body: input, admin: true }),
-  updateMonitor: (id: string, patch: { reversionPct?: number; isActive?: boolean }) =>
-    request<MonitorView>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch, admin: true }),
+  createMonitor: (input: MonitorSettingsInput & { symbol: string; timeframe: Timeframe }) =>
+    request<MonitorView>('/api/monitors', { method: 'POST', body: input }),
+  updateMonitor: (id: string, patch: MonitorSettingsInput & { isActive?: boolean }) =>
+    request<MonitorView>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
   deleteMonitor: (id: string) =>
-    request<void>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'DELETE', admin: true }),
-  sendTest: () => request<DispatchResult>('/api/notifications/test', { method: 'POST', admin: true }),
+    request<void>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  sendTest: () => request<DispatchResult>('/api/notifications/test', { method: 'POST' }),
 };

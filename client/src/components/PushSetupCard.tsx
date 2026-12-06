@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { adminToken, api } from '../lib/api';
+import { api } from '../lib/api';
 import {
   currentSubscription,
   pushSupport,
@@ -111,7 +111,7 @@ export function PushSetupCard() {
       {phase === 'on' && (
         <div className="row">
           <span className="badge badge--live">Enabled on this device</span>
-          <button className="btn btn--ghost" disabled={busy || !adminToken.get()} onClick={() => void sendTest()}>
+          <button className="btn btn--ghost" disabled={busy} onClick={() => void sendTest()}>
             Send test alert
           </button>
           <button className="btn btn--ghost" disabled={busy} onClick={() => void disable()}>
@@ -120,9 +120,6 @@ export function PushSetupCard() {
         </div>
       )}
 
-      {phase === 'on' && !adminToken.get() && (
-        <p className="muted small">Add the admin token below to send a test alert.</p>
-      )}
       {message && <p className="ok small">{message}</p>}
       {error && <p className="error small">{error}</p>}
     </section>
