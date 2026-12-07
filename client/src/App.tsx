@@ -168,32 +168,37 @@ function Dashboard() {
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
-      <ChartPanel
-        symbols={symbolOptions}
-        monitors={monitors}
-        symbol={chartSymbol}
-        timeframe={chartTimeframe}
-        onSymbolChange={setChartSymbol}
-        onTimeframeChange={setChartTimeframe}
-      />
+      {/* Main column + sidebar on desktop; a single column (in mobile order) below 1024px. */}
+      <div className="layout">
+        <div className="layout__main">
+          <ChartPanel
+            symbols={symbolOptions}
+            monitors={monitors}
+            symbol={chartSymbol}
+            timeframe={chartTimeframe}
+            onSymbolChange={setChartSymbol}
+            onTimeframeChange={setChartTimeframe}
+          />
 
-      <InstallCard />
-      {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
+          <section className="monitors" aria-label="Monitors">
+            {monitors.length === 0 && online !== false && (
+              <p className="muted">No monitors yet. Add one with the Add monitor form.</p>
+            )}
+            {monitors.map((m) => (
+              <MonitorCard key={m.id} monitor={m} onChanged={() => void refresh()} />
+            ))}
+          </section>
 
-      <StrategyGuide />
+          <AlertHistory alerts={alerts} />
+        </div>
 
-      <AddMonitorForm onCreated={() => void refresh()} />
-
-      <section className="monitors" aria-label="Monitors">
-        {monitors.length === 0 && online !== false && (
-          <p className="muted">No monitors yet. Add one above.</p>
-        )}
-        {monitors.map((m) => (
-          <MonitorCard key={m.id} monitor={m} onChanged={() => void refresh()} />
-        ))}
-      </section>
-
-      <AlertHistory alerts={alerts} />
+        <div className="layout__side">
+          <InstallCard />
+          {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
+          <StrategyGuide />
+          <AddMonitorForm onCreated={() => void refresh()} />
+        </div>
+      </div>
     </div>
   );
 }

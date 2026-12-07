@@ -4,7 +4,7 @@ import type { AlertView } from '../lib/types';
 export function AlertHistory({ alerts }: { alerts: AlertView[] }) {
   if (alerts.length === 0) {
     return (
-      <section className="card">
+      <section className="card history" aria-label="Alert history">
         <h2>Alert history</h2>
         <p className="muted small">No alerts yet. A reversion fires once per outer-band touch cycle.</p>
       </section>
@@ -12,7 +12,7 @@ export function AlertHistory({ alerts }: { alerts: AlertView[] }) {
   }
 
   return (
-    <section className="card">
+    <section className="card history" aria-label="Alert history">
       <h2>Alert history</h2>
       <ul className="alerts">
         {alerts.map((a) => {
