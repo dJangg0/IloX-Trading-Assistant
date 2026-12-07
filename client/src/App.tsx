@@ -111,57 +111,64 @@ export function App() {
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
-      <ChartPanel
-        symbols={symbolOptions}
-        monitors={monitors}
-        symbol={chartSymbol}
-        timeframe={chartTimeframe}
-        onSymbolChange={setChartSymbol}
-        onTimeframeChange={setChartTimeframe}
-      />
+      {/* Main column + sidebar on desktop; a single column (in mobile order) below 1024px. */}
+      <div className="layout">
+        <div className="layout__main">
+          <ChartPanel
+            symbols={symbolOptions}
+            monitors={monitors}
+            symbol={chartSymbol}
+            timeframe={chartTimeframe}
+            onSymbolChange={setChartSymbol}
+            onTimeframeChange={setChartTimeframe}
+          />
 
-      <InstallCard />
-      {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
+          <section className="monitors" aria-label="Monitors">
+            {monitors.length === 0 && online !== false && (
+              <p className="muted">No monitors yet{canAdmin ? '. Add one with the Add monitor form.' : '.'}</p>
+            )}
+            {monitors.map((m) => (
+              <MonitorCard key={m.id} monitor={m} canAdmin={canAdmin} onChanged={() => void refresh()} />
+            ))}
+          </section>
 
-      <section className="card admin">
-        {canAdmin ? (
-          <div className="row">
-            <span className="badge badge--live">Admin unlocked</span>
-            <button className="btn btn--ghost" onClick={forgetToken}>
-              Forget token
-            </button>
-          </div>
-        ) : (
-          <form className="row" onSubmit={saveToken}>
-            <label className="field grow">
-              <span>Admin token</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={tokenDraft}
-                onChange={(e) => setTokenDraft(e.target.value)}
-                placeholder="Paste ADMIN_TOKEN to change rules"
-              />
-            </label>
-            <button className="btn btn--primary" type="submit" disabled={!tokenDraft.trim()}>
-              Unlock
-            </button>
-          </form>
-        )}
-      </section>
+          <AlertHistory alerts={alerts} />
+        </div>
 
-      {canAdmin && <AddMonitorForm onCreated={() => void refresh()} />}
+        <div className="layout__side">
+          <InstallCard />
+          {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
 
-      <section className="monitors" aria-label="Monitors">
-        {monitors.length === 0 && online !== false && (
-          <p className="muted">No monitors yet{canAdmin ? '. Add one above.' : '.'}</p>
-        )}
-        {monitors.map((m) => (
-          <MonitorCard key={m.id} monitor={m} canAdmin={canAdmin} onChanged={() => void refresh()} />
-        ))}
-      </section>
+          <section className="card admin">
+            {canAdmin ? (
+              <div className="row">
+                <span className="badge badge--live">Admin unlocked</span>
+                <button className="btn btn--ghost" onClick={forgetToken}>
+                  Forget token
+                </button>
+              </div>
+            ) : (
+              <form className="row" onSubmit={saveToken}>
+                <label className="field grow">
+                  <span>Admin token</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={tokenDraft}
+                    onChange={(e) => setTokenDraft(e.target.value)}
+                    placeholder="Paste ADMIN_TOKEN to change rules"
+                  />
+                </label>
+                <button className="btn btn--primary" type="submit" disabled={!tokenDraft.trim()}>
+                  Unlock
+                </button>
+              </form>
+            )}
+          </section>
 
-      <AlertHistory alerts={alerts} />
+          {canAdmin && <AddMonitorForm onCreated={() => void refresh()} />}
+        </div>
+      </div>
     </div>
   );
 }
