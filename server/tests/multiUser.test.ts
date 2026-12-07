@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign as rsaSign } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -267,8 +268,50 @@ describe('debug route and rate limit', () => {
   });
 });
 
+/** A Clerk-style RS256 session token (`cat` = Clerk's session-token category) signed with a local key, so verification runs without the network. */
+function signedSessionToken(claims: Record<string, unknown>) {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${b64({ alg: 'RS256', typ: 'JWT', kid: 'ins_test', cat: 'cl_B7d4PD111AAA' })}.${b64({
+    iss: 'https://example.clerk.accounts.dev', sid: 'sess_test', iat: now, nbf: now - 5, exp: now + 60, ...claims,
+  })}`;
+  const sig = rsaSign('RSA-SHA256', Buffer.from(body), privateKey).toString('base64url');
+  return { token: `${body}.${sig}`, jwtKey: publicKey.export({ type: 'spki', format: 'pem' }).toString() };
+}
+
 describe('Clerk token handling', () => {
+  const silenced = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
+  afterEach(() => vi.restoreAllMocks());
+
+  it('accepts a valid session token and returns its user id', async () => {
+    const { token, jwtKey } = signedSessionToken({ sub: 'user_alice', azp: 'https://app.example.com' });
+    const verifier = new ClerkAuthVerifier('sk_test_dummy', ['https://app.example.com'], jwtKey);
+    expect(await verifier.verify(token)).toBe('user_alice');
+  });
+
+  it('rejects a token issued for another origin (azp)', async () => {
+    silenced();
+    const { token, jwtKey } = signedSessionToken({ sub: 'user_alice', azp: 'https://evil.example.com' });
+    expect(await new ClerkAuthVerifier('sk_test_dummy', ['https://app.example.com'], jwtKey).verify(token)).toBeNull();
+  });
+
+  it('rejects an expired token', async () => {
+    silenced();
+    const past = Math.floor(Date.now() / 1000) - 3600;
+    const { token, jwtKey } = signedSessionToken({ sub: 'user_alice', iat: past, nbf: past, exp: past + 60 });
+    expect(await new ClerkAuthVerifier('sk_test_dummy', undefined, jwtKey).verify(token)).toBeNull();
+  });
+
+  it('rejects a token signed with a different key', async () => {
+    silenced();
+    const { token } = signedSessionToken({ sub: 'user_alice' });
+    const { jwtKey: otherKey } = signedSessionToken({ sub: 'x' });
+    expect(await new ClerkAuthVerifier('sk_test_dummy', undefined, otherKey).verify(token)).toBeNull();
+  });
+
   it('rejects a malformed token without calling the network', async () => {
+    silenced();
     expect(await new ClerkAuthVerifier('sk_test_dummy').verify('not-a-jwt')).toBeNull();
   });
 
