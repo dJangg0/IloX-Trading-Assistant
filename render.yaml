@@ -1,0 +1,38 @@
+# Render Blueprint: one paid web service plus a persistent disk for the SQLite file.
+# Keep it at exactly ONE instance: each instance would open its own market feed and send duplicate alerts,
+# and a disk can only be attached to a single instance anyway.
+services:
+  - type: web
+    name: bandalert
+    runtime: docker
+    plan: starter            # free web services sleep and have no persistent disk; do not use them here
+    region: oregon
+    healthCheckPath: /api/health
+    numInstances: 1
+    disk:
+      name: bandalert-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: FEED_ADAPTER
+        value: sifting
+      - key: DB_PATH
+        value: /data/bandalert.db
+      # Secrets: set these in the Render dashboard (sync: false = never stored in this file).
+      - key: SIFTING_API_KEY
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_CLERK_PUBLISHABLE_KEY
+        sync: false
+      # Optional: your Clerk user id, to adopt monitors created before multi-user support.
+      - key: LEGACY_OWNER_ID
+        sync: false

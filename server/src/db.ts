@@ -8,6 +8,7 @@ export type Db = Database.Database;
 
 export interface RuleRow {
   id: string;
+  userId: string;
   symbol: string;
   timeframe: Timeframe;
   bbPeriod: number;
@@ -22,6 +23,7 @@ export interface RuleRow {
 
 export interface SubscriptionRow {
   id: string;
+  userId: string;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -45,6 +47,7 @@ export interface AlertRow {
 
 export interface InsertAlert {
   id: string;
+  userId: string;
   ruleId: string;
   symbol: string;
   timeframe: Timeframe;
@@ -58,6 +61,7 @@ export interface InsertAlert {
 
 interface RawRule {
   id: string;
+  user_id: string;
   symbol: string;
   timeframe: Timeframe;
   bb_period: number;
@@ -72,6 +76,7 @@ interface RawRule {
 
 interface RawSubscription {
   id: string;
+  user_id: string;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -93,9 +98,28 @@ interface RawAlert {
   created_at: string;
 }
 
+/** Rules are per user: two users can monitor the same symbol and timeframe independently. */
+const rulesDdl = (name: string) => `
+CREATE TABLE ${name} (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    bb_period INTEGER NOT NULL DEFAULT 20 CHECK (bb_period >= 5 AND bb_period <= 100),
+    bb_std_dev REAL NOT NULL DEFAULT 2.0 CHECK (bb_std_dev >= 0.5 AND bb_std_dev <= 4.0),
+    reversion_pct REAL NOT NULL DEFAULT 0.85 CHECK (reversion_pct >= 0.10 AND reversion_pct <= 1.00),
+    fsm_state TEXT NOT NULL DEFAULT 'NEUTRAL' CHECK (fsm_state IN ('NEUTRAL', 'ARMED_LOWER', 'ARMED_UPPER')),
+    last_armed_price REAL,
+    last_triggered_at DATETIME,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, symbol, timeframe)
+)`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
     endpoint TEXT UNIQUE NOT NULL,
     p256dh TEXT NOT NULL,
     auth TEXT NOT NULL,
@@ -103,23 +127,11 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS monitor_rules (
-    id TEXT PRIMARY KEY,
-    symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL,
-    bb_period INTEGER NOT NULL DEFAULT 20,
-    bb_std_dev REAL NOT NULL DEFAULT 2.0,
-    reversion_pct REAL NOT NULL DEFAULT 0.85 CHECK (reversion_pct >= 0.10 AND reversion_pct <= 1.00),
-    fsm_state TEXT NOT NULL DEFAULT 'NEUTRAL' CHECK (fsm_state IN ('NEUTRAL', 'ARMED_LOWER', 'ARMED_UPPER')),
-    last_armed_price REAL,
-    last_triggered_at DATETIME,
-    is_active INTEGER NOT NULL DEFAULT 1,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(symbol, timeframe)
-);
+${rulesDdl('IF NOT EXISTS monitor_rules')};
 
 CREATE TABLE IF NOT EXISTS alert_history (
     id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
     rule_id TEXT NOT NULL,
     symbol TEXT NOT NULL,
     timeframe TEXT NOT NULL,
@@ -134,10 +146,61 @@ CREATE TABLE IF NOT EXISTS alert_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_alert_history_created_at ON alert_history(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_history_user ON alert_history(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
 `;
 
+export const DEFAULT_LEGACY_OWNER_ID = 'legacy';
+
+export interface OpenDbOptions {
+  /** Owner assigned to rows created before multi-user support. Set to your own user id to keep them. */
+  legacyOwnerId?: string;
+}
+
+function columnsOf(db: Db, table: string): string[] {
+  return (db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((c) => c.name);
+}
+
+/**
+ * Upgrades a single-user database in place: every existing rule, alert and subscription is assigned to
+ * `legacyOwnerId`, and the rules' uniqueness becomes (user, symbol, timeframe). Idempotent.
+ */
+function migrateToMultiUser(db: Db, legacyOwnerId: string): void {
+  const rules = columnsOf(db, 'monitor_rules');
+  if (rules.length > 0 && !rules.includes('user_id')) {
+    // SQLite cannot change a UNIQUE constraint in place, so rebuild the table. Foreign keys must be off
+    // while it is dropped, otherwise ON DELETE CASCADE would wipe the alert history.
+    db.pragma('foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        db.exec(rulesDdl('monitor_rules_new'));
+        db.prepare(
+          `INSERT INTO monitor_rules_new
+             (id, user_id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct, fsm_state,
+              last_armed_price, last_triggered_at, is_active, created_at)
+           SELECT id, ?, symbol, timeframe, bb_period, bb_std_dev, reversion_pct, fsm_state,
+                  last_armed_price, last_triggered_at, is_active, created_at
+           FROM monitor_rules`,
+        ).run(legacyOwnerId);
+        db.exec('DROP TABLE monitor_rules');
+        db.exec('ALTER TABLE monitor_rules_new RENAME TO monitor_rules');
+      })();
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
+  }
+
+  for (const table of ['alert_history', 'push_subscriptions']) {
+    const cols = columnsOf(db, table);
+    if (cols.length > 0 && !cols.includes('user_id')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`);
+      db.prepare(`UPDATE ${table} SET user_id = ? WHERE user_id = ''`).run(legacyOwnerId);
+    }
+  }
+}
+
 /** Opens (or creates) the SQLite file with the handoff §5.1 pragmas and applies the schema. */
-export function openDb(path: string): Db {
+export function openDb(path: string, opts: OpenDbOptions = {}): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
 
   const db = new Database(path);
@@ -145,6 +208,7 @@ export function openDb(path: string): Db {
   db.pragma('synchronous = NORMAL');
   db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
+  migrateToMultiUser(db, opts.legacyOwnerId ?? DEFAULT_LEGACY_OWNER_ID);
   db.exec(SCHEMA);
   return db;
 }
@@ -152,6 +216,7 @@ export function openDb(path: string): Db {
 function toRule(r: RawRule): RuleRow {
   return {
     id: r.id,
+    userId: r.user_id,
     symbol: r.symbol,
     timeframe: r.timeframe,
     bbPeriod: r.bb_period,
@@ -168,6 +233,7 @@ function toRule(r: RawRule): RuleRow {
 function toSubscription(r: RawSubscription): SubscriptionRow {
   return {
     id: r.id,
+    userId: r.user_id,
     endpoint: r.endpoint,
     p256dh: r.p256dh,
     auth: r.auth,
@@ -199,9 +265,12 @@ export class Repo {
     this.stmts = {
       listRules: db.prepare<[], RawRule>('SELECT * FROM monitor_rules ORDER BY created_at, id'),
       getRule: db.prepare<[string], RawRule>('SELECT * FROM monitor_rules WHERE id = ?'),
-      insertRule: db.prepare<[string, string, Timeframe, number, number, number]>(
-        `INSERT INTO monitor_rules (id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+      insertRule: db.prepare<[string, string, string, Timeframe, number, number, number]>(
+        `INSERT INTO monitor_rules (id, user_id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ),
+      updateBands: db.prepare<[number, number, string]>(
+        'UPDATE monitor_rules SET bb_period = ?, bb_std_dev = ? WHERE id = ?',
       ),
       updateReversion: db.prepare<[number, string]>('UPDATE monitor_rules SET reversion_pct = ? WHERE id = ?'),
       updateActive: db.prepare<[number, string]>('UPDATE monitor_rules SET is_active = ? WHERE id = ?'),
@@ -217,28 +286,33 @@ export class Repo {
       deleteRule: db.prepare<[string]>('DELETE FROM monitor_rules WHERE id = ?'),
 
       insertAlert: db.prepare<
-        [string, string, string, Timeframe, Direction, number, number, number, number, number]
+        [string, string, string, string, Timeframe, Direction, number, number, number, number, number]
       >(
         `INSERT INTO alert_history
-           (id, rule_id, symbol, timeframe, direction, reversion_pct, trigger_price, upper_band, middle_band, lower_band)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, user_id, rule_id, symbol, timeframe, direction, reversion_pct, trigger_price, upper_band, middle_band, lower_band)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
-      listAlerts: db.prepare<[number], RawAlert>('SELECT * FROM alert_history ORDER BY created_at DESC, rowid DESC LIMIT ?'),
-      listAlertsFor: db.prepare<[string, string, number], RawAlert>(
-        'SELECT * FROM alert_history WHERE symbol = ? AND timeframe = ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      listAlerts: db.prepare<[string, number], RawAlert>(
+        'SELECT * FROM alert_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      ),
+      listAlertsFor: db.prepare<[string, string, string, number], RawAlert>(
+        'SELECT * FROM alert_history WHERE user_id = ? AND symbol = ? AND timeframe = ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
       ),
 
-      upsertSubscription: db.prepare<[string, string, string, string, string | null]>(
-        `INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, user_agent)
-         VALUES (?, ?, ?, ?, ?)
+      upsertSubscription: db.prepare<[string, string, string, string, string, string | null]>(
+        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(endpoint) DO UPDATE SET
+           user_id = excluded.user_id,
            p256dh = excluded.p256dh,
            auth = excluded.auth,
            user_agent = excluded.user_agent`,
       ),
-      listSubscriptions: db.prepare<[], RawSubscription>('SELECT * FROM push_subscriptions'),
+      listSubscriptionsFor: db.prepare<[string], RawSubscription>('SELECT * FROM push_subscriptions WHERE user_id = ?'),
       countSubscriptions: db.prepare<[], { n: number }>('SELECT COUNT(*) AS n FROM push_subscriptions'),
-      deleteSubscriptionByEndpoint: db.prepare<[string]>('DELETE FROM push_subscriptions WHERE endpoint = ?'),
+      deleteSubscriptionByEndpoint: db.prepare<[string, string]>(
+        'DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?',
+      ),
       deleteSubscriptionById: db.prepare<[string]>('DELETE FROM push_subscriptions WHERE id = ?'),
     };
   }
@@ -252,8 +326,28 @@ export class Repo {
     return row ? toRule(row) : undefined;
   }
 
-  insertRule(input: { id: string; symbol: string; timeframe: Timeframe; bbPeriod: number; bbStdDev: number; reversionPct: number }): void {
-    this.stmts.insertRule.run(input.id, input.symbol, input.timeframe, input.bbPeriod, input.bbStdDev, input.reversionPct);
+  insertRule(input: {
+    id: string;
+    userId: string;
+    symbol: string;
+    timeframe: Timeframe;
+    bbPeriod: number;
+    bbStdDev: number;
+    reversionPct: number;
+  }): void {
+    this.stmts.insertRule.run(
+      input.id,
+      input.userId,
+      input.symbol,
+      input.timeframe,
+      input.bbPeriod,
+      input.bbStdDev,
+      input.reversionPct,
+    );
+  }
+
+  updateBands(id: string, bbPeriod: number, bbStdDev: number): void {
+    this.stmts.updateBands.run(bbPeriod, bbStdDev, id);
   }
 
   updateReversion(id: string, reversionPct: number): void {
@@ -283,6 +377,7 @@ export class Repo {
   insertAlert(a: InsertAlert): void {
     this.stmts.insertAlert.run(
       a.id,
+      a.userId,
       a.ruleId,
       a.symbol,
       a.timeframe,
@@ -295,28 +390,35 @@ export class Repo {
     );
   }
 
-  listAlerts(limit: number): AlertRow[] {
-    return this.stmts.listAlerts.all(limit).map(toAlert);
+  listAlerts(userId: string, limit: number): AlertRow[] {
+    return this.stmts.listAlerts.all(userId, limit).map(toAlert);
   }
 
-  listAlertsFor(symbol: string, timeframe: Timeframe, limit: number): AlertRow[] {
-    return this.stmts.listAlertsFor.all(symbol, timeframe, limit).map(toAlert);
+  listAlertsFor(userId: string, symbol: string, timeframe: Timeframe, limit: number): AlertRow[] {
+    return this.stmts.listAlertsFor.all(userId, symbol, timeframe, limit).map(toAlert);
   }
 
-  upsertSubscription(input: { id: string; endpoint: string; p256dh: string; auth: string; userAgent: string | null }): void {
-    this.stmts.upsertSubscription.run(input.id, input.endpoint, input.p256dh, input.auth, input.userAgent);
+  upsertSubscription(input: {
+    id: string;
+    userId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userAgent: string | null;
+  }): void {
+    this.stmts.upsertSubscription.run(input.id, input.userId, input.endpoint, input.p256dh, input.auth, input.userAgent);
   }
 
-  listSubscriptions(): SubscriptionRow[] {
-    return this.stmts.listSubscriptions.all().map(toSubscription);
+  listSubscriptionsFor(userId: string): SubscriptionRow[] {
+    return this.stmts.listSubscriptionsFor.all(userId).map(toSubscription);
   }
 
   countSubscriptions(): number {
     return this.stmts.countSubscriptions.get()?.n ?? 0;
   }
 
-  deleteSubscriptionByEndpoint(endpoint: string): number {
-    return this.stmts.deleteSubscriptionByEndpoint.run(endpoint).changes;
+  deleteSubscriptionByEndpoint(userId: string, endpoint: string): number {
+    return this.stmts.deleteSubscriptionByEndpoint.run(userId, endpoint).changes;
   }
 
   deleteSubscriptionById(id: string): void {

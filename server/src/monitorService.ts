@@ -8,6 +8,14 @@ import {
   isValidReversionPct,
   retracementFraction,
   DEFAULT_REVERSION_PCT,
+  DEFAULT_BB_PERIOD,
+  DEFAULT_BB_STD_DEV,
+  isValidBbPeriod,
+  isValidBbStdDev,
+  MIN_BB_PERIOD,
+  MAX_BB_PERIOD,
+  MIN_BB_STD_DEV,
+  MAX_BB_STD_DEV,
   type Bands,
   type Direction,
   type FsmState,
@@ -20,8 +28,8 @@ import { TIMEFRAMES, type Candle, type IMarketFeedAdapter, type MarketTick, type
 export const FEED_STALE_MS = 15_000;
 export const WARMUP_MIN_CANDLES = 25;
 const WARMUP_RETRY_MS = 5_000;
-const BB_PERIOD_DEFAULT = 20;
-const BB_STD_DEV_DEFAULT = 2;
+/** Sign-up is open and each monitor opens a vendor feed subscription, so one account must not be able to create unlimited ones. */
+export const MAX_MONITORS_PER_USER = 20;
 const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9._/-]{0,19}$/;
 
 export type FeedStatus = 'LIVE' | 'STALE';
@@ -37,6 +45,8 @@ export interface MonitorView {
   timeframe: Timeframe;
   isActive: boolean;
   reversionPct: number;
+  bbPeriod: number;
+  bbStdDev: number;
   fsmState: FsmState;
   lastArmedPrice: number | null;
   lastTriggeredAt: string | null;
@@ -78,6 +88,8 @@ interface RuleRuntime {
   candles: CandleManager;
   /** Evaluation is paused until history has been fetched (startup, rule activation, reconnect). */
   warmedUp: boolean;
+  /** Bumped whenever the candle buffer is rebuilt, so an in-flight warm-up for the old buffer is discarded. */
+  gen: number;
   lastPrice: number | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -185,6 +197,7 @@ export class MonitorService {
 
     const alerts: InsertAlert[] = fired.map((direction) => ({
       id: randomUUID(),
+      userId: rule.userId,
       ruleId: rule.id,
       symbol: rule.symbol,
       timeframe: rule.timeframe,
@@ -222,7 +235,7 @@ export class MonitorService {
         reversionPct: a.reversionPct,
         timestamp: nowMs,
       });
-      this.deps.push.dispatch(payload).catch((err) => this.log.error('alert dispatch failed', err));
+      this.deps.push.dispatch(rule.userId, payload).catch((err) => this.log.error('alert dispatch failed', err));
     }
   }
 
@@ -233,10 +246,11 @@ export class MonitorService {
   private async warmUp(rt: RuleRuntime): Promise<void> {
     if (this.stopped) return;
     const { symbol, timeframe } = rt.rule;
+    const gen = rt.gen;
     const limit = Math.max(WARMUP_MIN_CANDLES, rt.rule.bbPeriod + 5);
     try {
       const candles = await this.deps.adapter.fetchHistoricalCandles(symbol, timeframe, limit);
-      if (this.stopped || this.runtimes.get(rt.rule.id) !== rt) return;
+      if (this.stopped || this.runtimes.get(rt.rule.id) !== rt || rt.gen !== gen) return;
       rt.candles.setHistory(candles);
       rt.warmedUp = true;
       if (rt.retryTimer) {
@@ -246,7 +260,7 @@ export class MonitorService {
       this.log.info(`[warmup] ${symbol} ${timeframe}: ${rt.candles.closedCount()} closed candles loaded`);
     } catch (err) {
       this.log.warn(`[warmup] ${symbol} ${timeframe} failed, retrying in ${this.retryMs}ms`, err);
-      if (this.stopped || this.runtimes.get(rt.rule.id) !== rt) return;
+      if (this.stopped || this.runtimes.get(rt.rule.id) !== rt || rt.gen !== gen) return;
       rt.retryTimer = setTimeout(() => void this.warmUp(rt), this.retryMs);
     }
   }
@@ -266,28 +280,27 @@ export class MonitorService {
   // Rule management (called from REST handlers)
   // ---------------------------------------------------------------------------
 
-  createRule(input: { symbol: string; timeframe: Timeframe; reversionPct?: number }): MonitorView {
+  createRule(
+    userId: string,
+    input: { symbol: string; timeframe: Timeframe; reversionPct?: number; bbPeriod?: number; bbStdDev?: number },
+  ): MonitorView {
     const symbol = normalizeSymbol(input.symbol);
     if (!TIMEFRAMES.includes(input.timeframe)) {
       throw badRequest(`timeframe must be one of ${TIMEFRAMES.join(', ')}`);
     }
     const reversionPct = input.reversionPct ?? DEFAULT_REVERSION_PCT;
-    if (!isValidReversionPct(reversionPct)) {
-      throw badRequest('reversionPct must be between 0.10 and 1.00');
-    }
-    if (this.findRuntime(symbol, input.timeframe)) {
+    const bbPeriod = input.bbPeriod ?? DEFAULT_BB_PERIOD;
+    const bbStdDev = input.bbStdDev ?? DEFAULT_BB_STD_DEV;
+    assertValidSettings({ reversionPct, bbPeriod, bbStdDev });
+    if (this.findRuntime(userId, symbol, input.timeframe)) {
       throw conflict(`a monitor for ${symbol} ${input.timeframe} already exists`);
+    }
+    if (this.listMonitors(userId).length >= MAX_MONITORS_PER_USER) {
+      throw badRequest(`monitor limit reached (${MAX_MONITORS_PER_USER}); delete one to add another`);
     }
 
     const id = randomUUID();
-    this.deps.repo.insertRule({
-      id,
-      symbol,
-      timeframe: input.timeframe,
-      bbPeriod: BB_PERIOD_DEFAULT,
-      bbStdDev: BB_STD_DEV_DEFAULT,
-      reversionPct,
-    });
+    this.deps.repo.insertRule({ id, userId, symbol, timeframe: input.timeframe, bbPeriod, bbStdDev, reversionPct });
     const rule = this.deps.repo.getRule(id);
     if (!rule) throw new Error('rule vanished after insert');
 
@@ -298,25 +311,40 @@ export class MonitorService {
     return this.view(rt);
   }
 
-  updateRule(id: string, patch: { reversionPct?: number; isActive?: boolean }): MonitorView {
-    const rt = this.requireRuntime(id);
+  updateRule(
+    userId: string,
+    id: string,
+    patch: { reversionPct?: number; isActive?: boolean; bbPeriod?: number; bbStdDev?: number },
+  ): MonitorView {
+    const rt = this.requireRuntime(userId, id);
+
+    // Validate everything first so a bad field cannot leave the rule half-updated.
+    if (patch.reversionPct !== undefined) assertValidSettings({ reversionPct: patch.reversionPct });
+    if (patch.bbPeriod !== undefined) assertValidSettings({ bbPeriod: patch.bbPeriod });
+    if (patch.bbStdDev !== undefined) assertValidSettings({ bbStdDev: patch.bbStdDev });
 
     if (patch.reversionPct !== undefined) {
-      if (!isValidReversionPct(patch.reversionPct)) {
-        throw badRequest('reversionPct must be between 0.10 and 1.00');
-      }
       // Guardrail C: persisted immediately; the next tick evaluates against the new threshold.
       this.deps.repo.updateReversion(id, patch.reversionPct);
       rt.rule = { ...rt.rule, reversionPct: patch.reversionPct };
+    }
+
+    const bbPeriod = patch.bbPeriod ?? rt.rule.bbPeriod;
+    const bbStdDev = patch.bbStdDev ?? rt.rule.bbStdDev;
+    if (bbPeriod !== rt.rule.bbPeriod || bbStdDev !== rt.rule.bbStdDev) {
+      // New bands invalidate the armed state and the candle window, so restart cleanly from NEUTRAL.
+      this.deps.repo.updateBands(id, bbPeriod, bbStdDev);
+      this.deps.repo.resetFsm(id);
+      rt.rule = { ...rt.rule, bbPeriod, bbStdDev, fsmState: 'NEUTRAL', lastArmedPrice: null };
+      this.rebuild(rt);
+      if (rt.rule.isActive) void this.warmUp(rt);
     }
 
     if (patch.isActive !== undefined && patch.isActive !== rt.rule.isActive) {
       this.deps.repo.updateActive(id, patch.isActive);
       rt.rule = { ...rt.rule, isActive: patch.isActive };
       if (patch.isActive) {
-        rt.candles = newBuffer(rt.rule);
-        rt.lastPrice = null;
-        rt.warmedUp = false;
+        this.rebuild(rt);
         void this.warmUp(rt);
       } else {
         // Paused rules restart from NEUTRAL on resume, so a stale armed state can never fire late.
@@ -333,18 +361,18 @@ export class MonitorService {
     return this.view(rt);
   }
 
-  deleteRule(id: string): void {
-    const rt = this.requireRuntime(id);
+  deleteRule(userId: string, id: string): void {
+    const rt = this.requireRuntime(userId, id);
     this.deps.repo.deleteRule(id);
     if (rt.retryTimer) clearTimeout(rt.retryTimer);
     this.runtimes.delete(id);
     void this.syncSubscriptions();
   }
 
-  /** Debug/QA: injects a synthetic price into one rule's engine (handoff §6.1). Does not mark the feed LIVE. */
-  simulatePrice(input: { symbol: string; timeframe: Timeframe; price: number }): MonitorView {
+  /** Debug/QA: injects a synthetic price into one of the caller's rules (handoff §6.1). Does not mark the feed LIVE. */
+  simulatePrice(userId: string, input: { symbol: string; timeframe: Timeframe; price: number }): MonitorView {
     const symbol = normalizeSymbol(input.symbol);
-    const rt = this.findRuntime(symbol, input.timeframe);
+    const rt = this.findRuntime(userId, symbol, input.timeframe);
     if (!rt) throw notFound(`monitor ${symbol} ${input.timeframe}`);
     if (!rt.rule.isActive) throw conflict('monitor is paused');
     if (!Number.isFinite(input.price) || input.price <= 0) throw badRequest('price must be a positive number');
@@ -357,12 +385,12 @@ export class MonitorService {
   // Read models
   // ---------------------------------------------------------------------------
 
-  listMonitors(): MonitorView[] {
-    return [...this.runtimes.values()].map((rt) => this.view(rt));
+  listMonitors(userId: string): MonitorView[] {
+    return [...this.runtimes.values()].filter((rt) => rt.rule.userId === userId).map((rt) => this.view(rt));
   }
 
-  listAlerts(limit: number): AlertView[] {
-    return this.deps.repo.listAlerts(limit).map((a) => ({
+  listAlerts(userId: string, limit: number): AlertView[] {
+    return this.deps.repo.listAlerts(userId, limit).map((a) => ({
       id: a.id,
       symbol: a.symbol,
       timeframe: a.timeframe,
@@ -382,11 +410,11 @@ export class MonitorService {
   }
 
   /**
-   * Live tail for one (symbol, timeframe), used by the chart. Only pairs that have a monitor build candles
+   * Live tail for one (symbol, timeframe), used by the chart. Only pairs the user monitors build candles
    * from ticks, so other pairs return an empty tail and rely on vendor history.
    */
-  liveFor(symbol: string, timeframe: Timeframe): LiveTail {
-    const rt = this.findRuntime(symbol, timeframe);
+  liveFor(userId: string, symbol: string, timeframe: Timeframe): LiveTail {
+    const rt = this.findRuntime(userId, symbol, timeframe);
     return {
       closed: rt ? rt.candles.closedCandles() : [],
       active: rt?.candles.activeCandle() ?? null,
@@ -409,19 +437,32 @@ export class MonitorService {
   // ---------------------------------------------------------------------------
 
   private createRuntime(rule: RuleRow): RuleRuntime {
-    return { rule, candles: newBuffer(rule), warmedUp: false, lastPrice: null, retryTimer: null };
+    return { rule, candles: newBuffer(rule), warmedUp: false, gen: 0, lastPrice: null, retryTimer: null };
   }
 
-  private findRuntime(symbol: string, timeframe: Timeframe): RuleRuntime | undefined {
+  /** Fresh candle window for the rule's current settings; any warm-up already in flight becomes stale. */
+  private rebuild(rt: RuleRuntime): void {
+    rt.gen++;
+    rt.candles = newBuffer(rt.rule);
+    rt.lastPrice = null;
+    rt.warmedUp = false;
+    if (rt.retryTimer) {
+      clearTimeout(rt.retryTimer);
+      rt.retryTimer = null;
+    }
+  }
+
+  private findRuntime(userId: string, symbol: string, timeframe: Timeframe): RuleRuntime | undefined {
     for (const rt of this.runtimes.values()) {
-      if (rt.rule.symbol === symbol && rt.rule.timeframe === timeframe) return rt;
+      if (rt.rule.userId === userId && rt.rule.symbol === symbol && rt.rule.timeframe === timeframe) return rt;
     }
     return undefined;
   }
 
-  private requireRuntime(id: string): RuleRuntime {
+  /** Another user's monitor is reported as missing, never as forbidden, so ids cannot be probed. */
+  private requireRuntime(userId: string, id: string): RuleRuntime {
     const rt = this.runtimes.get(id);
-    if (!rt) throw notFound('monitor');
+    if (!rt || rt.rule.userId !== userId) throw notFound('monitor');
     return rt;
   }
 
@@ -462,6 +503,8 @@ export class MonitorService {
       timeframe: rule.timeframe,
       isActive: rule.isActive,
       reversionPct: rule.reversionPct,
+      bbPeriod: rule.bbPeriod,
+      bbStdDev: rule.bbStdDev,
       fsmState: rule.fsmState,
       lastArmedPrice: rule.lastArmedPrice,
       lastTriggeredAt: rule.lastTriggeredAt,
@@ -488,4 +531,16 @@ export function normalizeSymbol(raw: string): string {
     throw badRequest('symbol must be 1–20 chars: A–Z, 0–9, and . _ / -');
   }
   return symbol;
+}
+
+export function assertValidSettings(s: { reversionPct?: number; bbPeriod?: number; bbStdDev?: number }): void {
+  if (s.reversionPct !== undefined && !isValidReversionPct(s.reversionPct)) {
+    throw badRequest('reversionPct must be between 0.10 and 1.00');
+  }
+  if (s.bbPeriod !== undefined && !isValidBbPeriod(s.bbPeriod)) {
+    throw badRequest(`bbPeriod must be a whole number from ${MIN_BB_PERIOD} to ${MAX_BB_PERIOD}`);
+  }
+  if (s.bbStdDev !== undefined && !isValidBbStdDev(s.bbStdDev)) {
+    throw badRequest(`bbStdDev must be between ${MIN_BB_STD_DEV} and ${MAX_BB_STD_DEV}`);
+  }
 }

@@ -43,9 +43,9 @@ export class PushService {
     return this.repo.countSubscriptions();
   }
 
-  /** Fans out to every registered device. Never throws; failures are counted and logged. */
-  async dispatch(payload: PushPayload): Promise<DispatchResult> {
-    const subs = this.repo.listSubscriptions();
+  /** Fans out to the devices registered by `userId` only. Never throws; failures are counted and logged. */
+  async dispatch(userId: string, payload: PushPayload): Promise<DispatchResult> {
+    const subs = this.repo.listSubscriptionsFor(userId);
     if (subs.length === 0) return { sent: 0, failed: 0, pruned: 0 };
 
     const body = JSON.stringify(payload);
