@@ -48,9 +48,12 @@ function Landing() {
   return (
     <div className="shell">
       <header className="topbar">
-        <div>
-          <h1>BandAlert</h1>
-          <p className="muted small">Bollinger reversion alerts, tuned by you</p>
+        <div className="brand">
+          <img className="brand__logo" src="/logo.png" alt="" width={44} height={44} />
+          <div>
+            <h1>BandAlert</h1>
+            <p className="muted small">Bollinger reversion alerts, tuned by you</p>
+          </div>
         </div>
       </header>
       <section className="card landing">
@@ -142,9 +145,12 @@ function Dashboard() {
   return (
     <div className="shell">
       <header className="topbar">
-        <div>
-          <h1>BandAlert</h1>
-          <p className="muted small">Bollinger reversion monitor</p>
+        <div className="brand">
+          <img className="brand__logo" src="/logo.png" alt="" width={44} height={44} />
+          <div>
+            <h1>BandAlert</h1>
+            <p className="muted small">Bollinger reversion monitor</p>
+          </div>
         </div>
         <div className="topbar__right">
           <UserButton />
