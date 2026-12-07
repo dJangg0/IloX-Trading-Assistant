@@ -24,6 +24,8 @@ export interface Config {
   /** Built client to serve from the same origin (for single-tunnel HTTPS). Null when absent. */
   staticDir: string | null;
   sim: { tickMs: number; volatility: number };
+  /** Self-ping target to stop Render's free tier from sleeping. Null disables it. */
+  keepAlive: { baseUrl: string; intervalMs: number } | null;
 }
 
 export class ConfigError extends Error {}
@@ -74,7 +76,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       tickMs: parseIntEnv(env.SIM_TICK_MS, 1000, 'SIM_TICK_MS'),
       volatility: Number(env.SIM_VOLATILITY ?? 0.0005),
     },
+    keepAlive: keepAliveConfig(env),
   };
+}
+
+/**
+ * KEEPALIVE_URL wins; otherwise Render's automatic RENDER_EXTERNAL_URL is used, so it is on by default on Render
+ * and off locally. KEEPALIVE_URL=off disables it. Interval: KEEPALIVE_INTERVAL_MIN (default 10, must be < 15).
+ */
+function keepAliveConfig(env: NodeJS.ProcessEnv): Config['keepAlive'] {
+  const raw = (env.KEEPALIVE_URL ?? env.RENDER_EXTERNAL_URL ?? '').trim();
+  if (!raw || raw.toLowerCase() === 'off') return null;
+  try {
+    new URL(raw);
+  } catch {
+    throw new ConfigError(`KEEPALIVE_URL must be an absolute URL, got "${raw}"`);
+  }
+  const minutes = parseIntEnv(env.KEEPALIVE_INTERVAL_MIN, 10, 'KEEPALIVE_INTERVAL_MIN');
+  if (minutes >= 15) throw new ConfigError('KEEPALIVE_INTERVAL_MIN must be under 15 (Render sleeps after 15 min idle)');
+  return { baseUrl: raw, intervalMs: minutes * 60_000 };
 }
 
 function parseIntEnv(raw: string | undefined, fallback: number, name: string): number {

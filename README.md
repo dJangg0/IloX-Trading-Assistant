@@ -36,6 +36,10 @@ before the first start so your existing monitors are assigned to you.
 `render.yaml` and the `Dockerfile` run the API and the built client as one service with a persistent disk for
 SQLite. Use a paid plan: free web services sleep (missing alerts) and have no persistent disk. Keep one instance.
 
+On Render the server pings its own `/api/health` through its public URL (`RENDER_EXTERNAL_URL`) every 10 minutes,
+so a free-tier service never hits the 15-minute idle spin-down. Set `KEEPALIVE_URL=off` to disable it, or
+`KEEPALIVE_INTERVAL_MIN` (under 15) to change the interval.
+
 ## Tests
 
 ```bash

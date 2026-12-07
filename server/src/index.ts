@@ -8,6 +8,7 @@ import { SiftingFeedAdapter } from './adapters/siftingFeedAdapter.js';
 import { ChartService } from './chartService.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { openDb, Repo, type Db } from './db.js';
+import { startKeepAlive } from './keepAlive.js';
 import { MonitorService } from './monitorService.js';
 import { PushService } from './pushService.js';
 import type { IMarketFeedAdapter } from './types/market.js';
@@ -53,11 +54,14 @@ async function main(): Promise<void> {
       (config.staticDir ? ` · serving ${config.staticDir}` : ''),
   );
 
+  const stopKeepAlive = config.keepAlive ? startKeepAlive(config.keepAlive) : () => {};
+
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`${signal} received, shutting down`);
+    stopKeepAlive();
     try {
       await service.stop(); // adapter.disconnect()
       await app.close();
