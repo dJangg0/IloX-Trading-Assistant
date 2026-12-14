@@ -80,7 +80,7 @@ On iPhone: open the HTTPS URL in Safari → Share → Add to Home Screen → lau
 
 ## Key behaviour
 
-- Bands use the 19 most recent closed candles plus the live price. Population σ.
+- Bands use the `period − 1` most recent closed candles plus the live price (19 + 1 at the default period 20). Population σ.
 - Flat market (σ ≤ 1e-8) halts evaluation for that tick.
 - FSM: `NEUTRAL` → `ARMED_LOWER` / `ARMED_UPPER` → fire once at the reversion trigger → `NEUTRAL`.
   Extreme spikes through the opposite band fire and re-arm in one step.
