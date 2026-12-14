@@ -153,11 +153,11 @@ function Dashboard() {
           </div>
         </div>
         <div className="topbar__right">
+          <span className={`conn ${online === false ? 'conn--down' : online ? 'conn--up' : ''}`}>
+            {online === null ? 'Connecting…' : online ? 'Server online' : 'Server unreachable'}
+          </span>
           <UserButton />
         </div>
-        <span className={`conn ${online === false ? 'conn--down' : online ? 'conn--up' : ''}`}>
-          {online === null ? 'Connecting…' : online ? 'Server online' : 'Server unreachable'}
-        </span>
       </header>
 
       {locked && (
