@@ -29,11 +29,20 @@ interface Harness {
   repo: Repo;
 }
 
-async function harness(opts: { debug?: boolean; rateLimitPerMin?: number } = {}): Promise<Harness> {
+async function harness(
+  opts: { debug?: boolean; rateLimitPerMin?: number; allowedSymbols?: string[]; maxLiveSymbols?: number } = {},
+): Promise<Harness> {
   const repo = new Repo(openDb(':memory:'));
   const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quiet);
   const adapter = new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005, random: seeded(42) });
-  const service = new MonitorService({ repo, adapter, push, log: quiet });
+  const service = new MonitorService({
+    repo,
+    adapter,
+    push,
+    log: quiet,
+    allowedSymbols: opts.allowedSymbols,
+    maxLiveSymbols: opts.maxLiveSymbols,
+  });
   const chart = new ChartService({ adapter, repo, live: (u, s, tf) => service.liveFor(u, s, tf) });
   const app = await buildApp({
     service,
@@ -139,6 +148,104 @@ describe('per-user monitor cap', () => {
     expect((await create(h, ALICE, { symbol: 'EXTRA' })).statusCode).toBe(400);
     expect((await create(h, BOB, { symbol: 'EXTRA' })).statusCode).toBe(201);
     await h.app.close();
+  });
+});
+
+describe('shared vendor limits', () => {
+  it('rejects symbols outside the allowlist, for monitors and charts', async () => {
+    const h = await harness({ allowedSymbols: ['XAUUSD', 'XAGUSD'] });
+    expect((await create(h, ALICE, { symbol: 'xagusd' })).statusCode).toBe(201);
+    const bad = await create(h, ALICE, { symbol: 'XAUSD' });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toContain('XAUUSD, XAGUSD');
+    const chart = await h.app.inject({ url: '/api/chart?symbol=FOO&timeframe=1h', headers: authHeader(ALICE) });
+    expect(chart.statusCode).toBe(400);
+    await h.service.stop();
+  });
+
+  it('caps distinct live symbols across all users, but not monitors on symbols already streamed', async () => {
+    const h = await harness({ maxLiveSymbols: 2 });
+    expect((await create(h, ALICE, { symbol: 'AAA' })).statusCode).toBe(201);
+    const bbb = await create(h, BOB, { symbol: 'BBB' });
+    expect(bbb.statusCode).toBe(201);
+    expect((await create(h, BOB, { symbol: 'CCC' })).statusCode).toBe(409);
+    expect((await create(h, BOB, { symbol: 'AAA', timeframe: '1h' })).statusCode).toBe(201);
+
+    // Pausing frees the slot; resuming fails while someone else holds it.
+    const bbbId = bbb.json().id;
+    const patch = (isActive: boolean) =>
+      h.app.inject({ method: 'PATCH', url: `/api/monitors/${bbbId}`, headers: authHeader(BOB), payload: { isActive } });
+    expect((await patch(false)).statusCode).toBe(200);
+    expect((await create(h, ALICE, { symbol: 'CCC' })).statusCode).toBe(201);
+    expect((await patch(true)).statusCode).toBe(409);
+    await h.service.stop();
+  });
+});
+
+describe('history warm-up', () => {
+  function countingAdapter(fail: boolean) {
+    const sim = new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005, random: seeded(7) });
+    const calls = { n: 0 };
+    const adapter = Object.assign(Object.create(sim), {
+      fetchHistoricalCandles: async (...args: Parameters<typeof sim.fetchHistoricalCandles>) => {
+        calls.n++;
+        if (fail) throw new Error('unknown symbol');
+        return sim.fetchHistoricalCandles(...args);
+      },
+    }) as SimulatedFeedAdapter;
+    return { adapter, calls };
+  }
+
+  it('shares one vendor fetch between users on the same pair', async () => {
+    const repo = new Repo(openDb(':memory:'));
+    const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quiet);
+    const { adapter, calls } = countingAdapter(false);
+    const service = new MonitorService({ repo, adapter, push, log: quiet });
+    await service.start();
+    service.createRule(ALICE, { symbol: 'XAUUSD', timeframe: '1h' });
+    service.createRule(BOB, { symbol: 'XAUUSD', timeframe: '1h' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.n).toBe(1);
+    await service.stop();
+  });
+
+  it('times out a hung history fetch so later warm-ups can retry', async () => {
+    vi.useFakeTimers();
+    try {
+      const repo = new Repo(openDb(':memory:'));
+      const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quiet);
+      const sim = new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005, random: seeded(7) });
+      let calls = 0;
+      const adapter = Object.assign(Object.create(sim), {
+        fetchHistoricalCandles: () => (++calls === 1 ? new Promise<never>(() => {}) : sim.fetchHistoricalCandles('XAUUSD', '1h', 25)),
+      }) as SimulatedFeedAdapter;
+      const service = new MonitorService({ repo, adapter, push, log: quiet, warmupRetryMs: 1000 });
+      await service.start();
+      service.createRule(ALICE, { symbol: 'XAUUSD', timeframe: '1h' });
+      await vi.advanceTimersByTimeAsync(25_000); // 20s timeout, then 1s retry
+      expect(calls).toBe(2);
+      await service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('backs off exponentially when history keeps failing', async () => {
+    vi.useFakeTimers();
+    try {
+      const repo = new Repo(openDb(':memory:'));
+      const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quiet);
+      const { adapter, calls } = countingAdapter(true);
+      const service = new MonitorService({ repo, adapter, push, log: quiet, warmupRetryMs: 1000 });
+      await service.start();
+      service.createRule(ALICE, { symbol: 'NOPE', timeframe: '1h' });
+      // Retries at +1s, +2s, +4s, +8s: 5 calls in 15s (a fixed 1s retry would make 16).
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(calls.n).toBe(5);
+      await service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

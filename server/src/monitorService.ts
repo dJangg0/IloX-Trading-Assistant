@@ -28,6 +28,10 @@ import { TIMEFRAMES, type Candle, type IMarketFeedAdapter, type MarketTick, type
 export const FEED_STALE_MS = 15_000;
 export const WARMUP_MIN_CANDLES = 25;
 const WARMUP_RETRY_MS = 5_000;
+/** Failed warm-ups back off exponentially up to this, so a bad symbol cannot drain the vendor's shared quota. */
+const WARMUP_RETRY_MAX_MS = 5 * 60_000;
+/** A vendor request that never settles must not stall every user sharing its in-flight fetch. */
+const HISTORY_FETCH_TIMEOUT_MS = 20_000;
 /** Sign-up is open and each monitor opens a vendor feed subscription, so one account must not be able to create unlimited ones. */
 export const MAX_MONITORS_PER_USER = 20;
 const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9._/-]{0,19}$/;
@@ -92,6 +96,8 @@ interface RuleRuntime {
   gen: number;
   lastPrice: number | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
+  /** Consecutive failed warm-ups, for backoff. */
+  retries: number;
 }
 
 export interface MonitorServiceDeps {
@@ -101,6 +107,10 @@ export interface MonitorServiceDeps {
   now?: () => number;
   log?: Pick<Console, 'info' | 'warn' | 'error'>;
   warmupRetryMs?: number;
+  /** When non-empty, only these symbols can be monitored or charted (vendor symbols are not validated otherwise). */
+  allowedSymbols?: readonly string[];
+  /** Max distinct symbols streamed at once across all users (the vendor's subscription limit). 0 = unlimited. */
+  maxLiveSymbols?: number;
 }
 
 /**
@@ -110,6 +120,8 @@ export interface MonitorServiceDeps {
 export class MonitorService {
   private readonly runtimes = new Map<string, RuleRuntime>();
   private readonly lastTickAt = new Map<string, number>();
+  /** In-flight history fetches keyed by symbol|timeframe|limit, so users on the same pair share one vendor call. */
+  private readonly historyInflight = new Map<string, Promise<Candle[]>>();
   private readonly now: () => number;
   private readonly log: Pick<Console, 'info' | 'warn' | 'error'>;
   private readonly retryMs: number;
@@ -249,20 +261,41 @@ export class MonitorService {
     const gen = rt.gen;
     const limit = Math.max(WARMUP_MIN_CANDLES, rt.rule.bbPeriod + 5);
     try {
-      const candles = await this.deps.adapter.fetchHistoricalCandles(symbol, timeframe, limit);
+      const candles = await this.fetchHistory(symbol, timeframe, limit);
       if (this.stopped || this.runtimes.get(rt.rule.id) !== rt || rt.gen !== gen) return;
       rt.candles.setHistory(candles);
       rt.warmedUp = true;
+      rt.retries = 0;
       if (rt.retryTimer) {
         clearTimeout(rt.retryTimer);
         rt.retryTimer = null;
       }
       this.log.info(`[warmup] ${symbol} ${timeframe}: ${rt.candles.closedCount()} closed candles loaded`);
     } catch (err) {
-      this.log.warn(`[warmup] ${symbol} ${timeframe} failed, retrying in ${this.retryMs}ms`, err);
       if (this.stopped || this.runtimes.get(rt.rule.id) !== rt || rt.gen !== gen) return;
-      rt.retryTimer = setTimeout(() => void this.warmUp(rt), this.retryMs);
+      const delay = Math.min(this.retryMs * 2 ** rt.retries, WARMUP_RETRY_MAX_MS);
+      rt.retries++;
+      this.log.warn(`[warmup] ${symbol} ${timeframe} failed, retrying in ${delay}ms`, err);
+      if (rt.retryTimer) clearTimeout(rt.retryTimer); // a reconnect re-sync can fail while an earlier retry is pending
+      rt.retryTimer = setTimeout(() => void this.warmUp(rt), delay);
     }
+  }
+
+  private fetchHistory(symbol: string, timeframe: Timeframe, limit: number): Promise<Candle[]> {
+    const key = `${symbol}|${timeframe}|${limit}`;
+    let pending = this.historyInflight.get(key);
+    if (!pending) {
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`history fetch timed out after ${HISTORY_FETCH_TIMEOUT_MS}ms`)), HISTORY_FETCH_TIMEOUT_MS);
+      });
+      pending = Promise.race([this.deps.adapter.fetchHistoricalCandles(symbol, timeframe, limit), timeout]).finally(() => {
+        clearTimeout(timer);
+        this.historyInflight.delete(key);
+      });
+      this.historyInflight.set(key, pending);
+    }
+    return pending;
   }
 
   private async resyncAll(): Promise<void> {
@@ -292,12 +325,14 @@ export class MonitorService {
     const bbPeriod = input.bbPeriod ?? DEFAULT_BB_PERIOD;
     const bbStdDev = input.bbStdDev ?? DEFAULT_BB_STD_DEV;
     assertValidSettings({ reversionPct, bbPeriod, bbStdDev });
+    this.assertSymbolAllowed(symbol);
     if (this.findRuntime(userId, symbol, input.timeframe)) {
       throw conflict(`a monitor for ${symbol} ${input.timeframe} already exists`);
     }
     if (this.listMonitors(userId).length >= MAX_MONITORS_PER_USER) {
       throw badRequest(`monitor limit reached (${MAX_MONITORS_PER_USER}); delete one to add another`);
     }
+    this.assertLiveCapacity(symbol);
 
     const id = randomUUID();
     this.deps.repo.insertRule({ id, userId, symbol, timeframe: input.timeframe, bbPeriod, bbStdDev, reversionPct });
@@ -322,6 +357,10 @@ export class MonitorService {
     if (patch.reversionPct !== undefined) assertValidSettings({ reversionPct: patch.reversionPct });
     if (patch.bbPeriod !== undefined) assertValidSettings({ bbPeriod: patch.bbPeriod });
     if (patch.bbStdDev !== undefined) assertValidSettings({ bbStdDev: patch.bbStdDev });
+    if (patch.isActive && !rt.rule.isActive) {
+      this.assertSymbolAllowed(rt.rule.symbol);
+      this.assertLiveCapacity(rt.rule.symbol);
+    }
 
     if (patch.reversionPct !== undefined) {
       // Guardrail C: persisted immediately; the next tick evaluates against the new threshold.
@@ -367,6 +406,23 @@ export class MonitorService {
     if (rt.retryTimer) clearTimeout(rt.retryTimer);
     this.runtimes.delete(id);
     void this.syncSubscriptions();
+  }
+
+  /** Rejects symbols outside the configured allowlist. Also used by the chart route, which fetches vendor history. */
+  assertSymbolAllowed(symbol: string): void {
+    const allowed = this.deps.allowedSymbols ?? [];
+    if (allowed.length > 0 && !allowed.includes(symbol)) {
+      throw badRequest(`symbol ${symbol} is not supported; choose one of ${allowed.join(', ')}`);
+    }
+  }
+
+  /** A symbol nobody streams yet needs a free vendor subscription slot. */
+  private assertLiveCapacity(symbol: string): void {
+    const max = this.deps.maxLiveSymbols ?? 0;
+    const live = this.activeSymbols();
+    if (max > 0 && !live.includes(symbol) && live.length >= max) {
+      throw conflict(`live symbol limit reached (${max}); monitor one of ${live.join(', ')} instead`);
+    }
   }
 
   /** Debug/QA: injects a synthetic price into one of the caller's rules (handoff §6.1). Does not mark the feed LIVE. */
@@ -437,7 +493,7 @@ export class MonitorService {
   // ---------------------------------------------------------------------------
 
   private createRuntime(rule: RuleRow): RuleRuntime {
-    return { rule, candles: newBuffer(rule), warmedUp: false, gen: 0, lastPrice: null, retryTimer: null };
+    return { rule, candles: newBuffer(rule), warmedUp: false, gen: 0, lastPrice: null, retryTimer: null, retries: 0 };
   }
 
   /** Fresh candle window for the rule's current settings; any warm-up already in flight becomes stale. */
@@ -446,6 +502,7 @@ export class MonitorService {
     rt.candles = newBuffer(rt.rule);
     rt.lastPrice = null;
     rt.warmedUp = false;
+    rt.retries = 0;
     if (rt.retryTimer) {
       clearTimeout(rt.retryTimer);
       rt.retryTimer = null;

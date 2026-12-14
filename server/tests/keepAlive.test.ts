@@ -59,6 +59,13 @@ describe('keep-alive config', () => {
     });
   });
 
+  it('parses the symbol allowlist and live-symbol cap', () => {
+    expect(loadConfig(base).maxLiveSymbols).toBe(0);
+    expect(loadConfig({ ...base, FEED_ADAPTER: 'sifting', SIFTING_API_KEY: 'k' }).maxLiveSymbols).toBe(5);
+    expect(loadConfig({ ...base, FEED_ADAPTER: 'sifting', SIFTING_API_KEY: 'k', MAX_LIVE_SYMBOLS: '0' }).maxLiveSymbols).toBe(0);
+    expect(loadConfig({ ...base, ALLOWED_SYMBOLS: ' xauusd, XAGUSD ,' }).allowedSymbols).toEqual(['XAUUSD', 'XAGUSD']);
+  });
+
   it('can be overridden or disabled', () => {
     const render = { ...base, RENDER_EXTERNAL_URL: 'https://a.onrender.com' };
     expect(loadConfig({ ...render, KEEPALIVE_URL: 'off' }).keepAlive).toBeNull();

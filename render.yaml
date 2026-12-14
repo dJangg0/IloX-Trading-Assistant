@@ -21,6 +21,9 @@ services:
       # Secrets: set these in the Render dashboard (sync: false = never stored in this file).
       - key: SIFTING_API_KEY
         sync: false
+      # Comma-separated symbols users may pick, e.g. XAUUSD,XAGUSD,NATGAS. Leave unset to allow any.
+      - key: ALLOWED_SYMBOLS
+        sync: false
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY
