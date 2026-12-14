@@ -35,6 +35,7 @@ export class PushService {
     private readonly repo: Repo,
     vapid: VapidConfig,
     private readonly log: Pick<Console, 'warn' | 'error' | 'info'> = console,
+    private readonly retryDelayMs = 3_000,
   ) {
     webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
   }
@@ -69,7 +70,7 @@ export class PushService {
     return { sent, failed, pruned };
   }
 
-  private async sendOne(sub: SubscriptionRow, body: string): Promise<'sent' | 'pruned' | 'failed'> {
+  private async sendOne(sub: SubscriptionRow, body: string, retried = false): Promise<'sent' | 'pruned' | 'failed'> {
     try {
       await webpush.sendNotification(
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
@@ -82,6 +83,11 @@ export class PushService {
       if (status === 404 || status === 410) {
         this.repo.deleteSubscriptionById(sub.id);
         return 'pruned';
+      }
+      // Rate limits, push-service 5xx and network errors are transient: retry once (TTL still drops stale alerts).
+      if (!retried && (status === undefined || status === 429 || status >= 500)) {
+        await new Promise((r) => setTimeout(r, this.retryDelayMs));
+        return this.sendOne(sub, body, true);
       }
       this.log.warn(`push to subscription ${sub.id} failed (status ${status ?? 'n/a'})`);
       return 'failed';

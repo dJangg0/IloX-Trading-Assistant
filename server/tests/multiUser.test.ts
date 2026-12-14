@@ -213,6 +213,23 @@ describe('push delivery is per user', () => {
     expect(send.mock.calls[0][0]).toMatchObject({ endpoint: FCM('alice') });
   });
 
+  it('retries once on a transient push-service error, but not on a permanent one', async () => {
+    const repo = new Repo(openDb(':memory:'));
+    repo.upsertSubscription({ id: 's1', userId: ALICE, endpoint: FCM('alice'), p256dh: 'a', auth: 'a', userAgent: null });
+    const send = vi
+      .spyOn(webpush, 'sendNotification')
+      .mockRejectedValueOnce(Object.assign(new Error('busy'), { statusCode: 503 }))
+      .mockResolvedValueOnce({ statusCode: 201, body: '', headers: {} });
+    const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quiet, 0);
+
+    expect(await push.dispatch(ALICE, buildTestPayload(1))).toEqual({ sent: 1, failed: 0, pruned: 0 });
+    expect(send).toHaveBeenCalledTimes(2);
+
+    send.mockReset().mockRejectedValue(Object.assign(new Error('bad'), { statusCode: 400 }));
+    expect(await push.dispatch(ALICE, buildTestPayload(2))).toEqual({ sent: 0, failed: 1, pruned: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("an alert fires to its owner's devices only", async () => {
     const h = await harness({ debug: true });
     h.repo.upsertSubscription({ id: 's1', userId: ALICE, endpoint: FCM('alice'), p256dh: 'a', auth: 'a', userAgent: null });
