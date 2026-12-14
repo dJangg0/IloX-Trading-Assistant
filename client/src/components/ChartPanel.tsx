@@ -125,10 +125,14 @@ export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChang
       }
     };
     void load();
-    const timer = setInterval(() => void load(), POLL_MS);
+    // Hidden tabs don't poll; refresh as soon as the tab is shown again.
+    const timer = setInterval(() => document.visibilityState === 'visible' && void load(), POLL_MS);
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [symbol, timeframe]);
 

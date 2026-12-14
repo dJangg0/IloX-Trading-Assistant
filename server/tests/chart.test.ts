@@ -189,12 +189,37 @@ describe('ChartService.getChart', () => {
     });
 
     await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
-    clock += 60_000; // past the 15 s cache TTL
+    clock += 15 * MIN; // past the cache lifetime
     failing = true;
     const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
 
     expect(res.historyStale).toBe(true);
     expect(res.candles).toHaveLength(20);
+    db.close();
+  });
+
+  it('reuses cached history until the next candle closes (5 min floor)', async () => {
+    const at = (m: number, sec = 0) => Date.UTC(2026, 0, 5, 10, m, sec);
+    let clock = at(14); // 1 min before the 10:00 15m candle closes
+    const adapter = fakeAdapter(() => history('XAUUSD', 40, '15m'));
+    const db = openDb(':memory:');
+    const chart = new ChartService({
+      adapter,
+      repo: new Repo(db),
+      now: () => clock,
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+    });
+    const callsAt = async (ms: number) => {
+      clock = ms;
+      await chart.getChart(ALICE, 'XAUUSD', '15m', 20);
+      return adapter.calls;
+    };
+
+    expect(await callsAt(at(14))).toBe(1);
+    expect(await callsAt(at(18, 59))).toBe(1); // candle closed at 10:15, but the 5 min floor holds
+    expect(await callsAt(at(19))).toBe(2);
+    expect(await callsAt(at(29, 59))).toBe(2); // held until the 10:15 candle closes
+    expect(await callsAt(at(30))).toBe(3);
     db.close();
   });
 

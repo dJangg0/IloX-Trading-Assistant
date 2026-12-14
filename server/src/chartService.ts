@@ -2,9 +2,10 @@ import { DEFAULT_BB_PERIOD, DEFAULT_BB_STD_DEV, rollingBands, type Direction, ty
 import { bucketOpenMs } from './candleManager.js';
 import type { Repo } from './db.js';
 import type { FeedStatus, LiveTail, MonitorView } from './monitorService.js';
-import type { Candle, IMarketFeedAdapter, Timeframe } from './types/market.js';
+import { TIMEFRAME_MS, type Candle, type IMarketFeedAdapter, type Timeframe } from './types/market.js';
 
-const HISTORY_TTL_MS = 15_000;
+/** Floor on the history cache lifetime, so short timeframes (1m) don't spend the vendor quota every minute. */
+const HISTORY_MIN_TTL_MS = 5 * 60_000;
 /** The symbol is caller-chosen, so the shared vendor-history cache must be bounded. */
 export const HISTORY_CACHE_MAX = 64;
 
@@ -59,7 +60,7 @@ export interface ChartDeps {
 interface CacheEntry {
   candles: Candle[];
   requested: number;
-  fetchedAt: number;
+  expiresAt: number;
 }
 
 /**
@@ -125,7 +126,7 @@ export class ChartService {
   private async history(symbol: string, timeframe: Timeframe, count: number): Promise<{ candles: Candle[]; stale: boolean }> {
     const key = `${symbol}|${timeframe}`;
     const cached = this.cache.get(key);
-    if (cached && cached.requested >= count && this.now() - cached.fetchedAt < HISTORY_TTL_MS) {
+    if (cached && cached.requested >= count && this.now() < cached.expiresAt) {
       return { candles: cached.candles, stale: false };
     }
 
@@ -135,7 +136,10 @@ export class ChartService {
         .fetchHistoricalCandles(symbol, timeframe, count)
         .then((candles) => {
           this.cache.delete(key);
-          this.cache.set(key, { candles, requested: count, fetchedAt: this.now() });
+          // Vendor history is closed candles only, so it can't change before the next candle closes.
+          const now = this.now();
+          const nextClose = bucketOpenMs(now, timeframe) + TIMEFRAME_MS[timeframe];
+          this.cache.set(key, { candles, requested: count, expiresAt: Math.max(nextClose, now + HISTORY_MIN_TTL_MS) });
           while (this.cache.size > HISTORY_CACHE_MAX) {
             const oldest = this.cache.keys().next().value;
             if (oldest === undefined) break;
