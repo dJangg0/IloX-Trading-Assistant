@@ -150,6 +150,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     },
     async (req) => {
       const symbol = normalizeSymbol(req.query.symbol);
+      service.assertSymbolAllowed(symbol);
       try {
         return await deps.chart.getChart(req.userId, symbol, req.query.timeframe, req.query.limit ?? 200);
       } catch (err) {

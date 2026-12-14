@@ -11,6 +11,7 @@ import { PushSetupCard } from './components/PushSetupCard';
 import { StrategyGuide } from './components/StrategyGuide';
 import { ApiError, api, setTokenGetter } from './lib/api';
 import { findNewAlerts, toToast, type ToastData } from './lib/alerts';
+import { playAlertChime } from './lib/sound';
 import { requiresHomeScreenInstall } from './lib/push';
 import { TIMEFRAMES, type AlertView, type MonitorView, type Timeframe } from './lib/types';
 
@@ -109,6 +110,7 @@ function Dashboard() {
         if (fresh.length > 0) {
           for (const x of fresh) seenAlerts.current.add(x.id);
           setToasts((prev) => [...fresh.map(toToast), ...prev].slice(0, MAX_TOASTS));
+          playAlertChime();
         }
       }
     } catch (err) {

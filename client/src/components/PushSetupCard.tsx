@@ -25,6 +25,8 @@ export function PushSetupCard() {
       const sub = await currentSubscription();
       if (Notification.permission === 'denied') setPhase('denied');
       else setPhase(sub && Notification.permission === 'granted' ? 'on' : 'off');
+      // Re-register on every load: the server may have pruned or lost this device while the phone still thinks it is on.
+      if (sub && Notification.permission === 'granted') await subscribeDevice().catch((err: unknown) => console.warn('[push] re-registering device failed', err));
     })();
   }, []);
 

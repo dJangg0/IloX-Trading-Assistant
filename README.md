@@ -72,12 +72,15 @@ On iPhone: open the HTTPS URL in Safari → Share → Add to Home Screen → lau
 - History comes from `/v1/hist/commodities/:symbol/bars`. Commodities have no 4h interval, so 4h candles are built from 1h bars on UTC 4h boundaries.
 - Bars still forming are dropped. History is fetched in ascending order. `order=desc` is not used because it anchored on stale bars for 15m in testing.
 - Live ticks come from `wss://stream.sifting.io/ws/v1`, product `com`. The key goes in the `?key=` parameter. Price is the bid/ask mid, falling back to last trade.
-- Free tier: 60 REST req/min, 10,000 calls/month, 1 WebSocket connection, 5 subscriptions. Keep the monitor count within those limits.
+- Free tier: 60 REST req/min, 10,000 calls/month, 1 WebSocket connection, 5 subscriptions. With `FEED_ADAPTER=sifting`
+  the server allows at most 5 distinct live symbols across all users (`MAX_LIVE_SYMBOLS`). Set `ALLOWED_SYMBOLS`
+  (e.g. `XAUUSD,XAGUSD,NATGAS`) so users can only pick symbols that exist. History loads are shared between users on the
+  same pair, and failed loads back off up to 5 minutes.
 - Check the feed without starting the server: `cd server && npx tsx scripts/sifting-smoke.ts XAUUSD 15`.
 
 ## Key behaviour
 
-- Bands use the 19 most recent closed candles plus the live price. Population σ.
+- Bands use the `period − 1` most recent closed candles plus the live price (19 + 1 at the default period 20). Population σ.
 - Flat market (σ ≤ 1e-8) halts evaluation for that tick.
 - FSM: `NEUTRAL` → `ARMED_LOWER` / `ARMED_UPPER` → fire once at the reversion trigger → `NEUTRAL`.
   Extreme spikes through the opposite band fire and re-arm in one step.

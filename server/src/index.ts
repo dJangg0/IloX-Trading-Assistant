@@ -29,7 +29,16 @@ async function main(): Promise<void> {
   const repo = new Repo(db);
   const push = new PushService(repo, config.vapid);
   const adapter = createAdapter(config);
-  const service = new MonitorService({ repo, adapter, push });
+  if (config.feedAdapter === 'sifting' && config.allowedSymbols.length === 0) {
+    console.warn('[config] ALLOWED_SYMBOLS is unset: any user can fill the vendor live-symbol slots with unknown symbols');
+  }
+  const service = new MonitorService({
+    repo,
+    adapter,
+    push,
+    allowedSymbols: config.allowedSymbols,
+    maxLiveSymbols: config.maxLiveSymbols,
+  });
   const chart = new ChartService({ adapter, repo, live: (userId, symbol, tf) => service.liveFor(userId, symbol, tf) });
 
   await service.start();

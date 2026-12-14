@@ -28,6 +28,9 @@ self.addEventListener('push', (event) => {
       body: data.body || '',
       tag: `${symbol}-${timeframe}-${timestamp}`,
       renotify: true,
+      // Stays on screen until dismissed and buzzes hard (Android/desktop; iOS ignores both and plays its default sound).
+      requireInteraction: true,
+      vibrate: [300, 150, 300, 150, 600],
       timestamp,
       icon: '/icon-192.png',
       badge: '/icon-192.png',

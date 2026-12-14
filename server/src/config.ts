@@ -18,6 +18,10 @@ export interface Config {
   dbPath: string;
   feedAdapter: FeedAdapterName;
   siftingApiKey: string;
+  /** ALLOWED_SYMBOLS: comma-separated; empty = any symbol. */
+  allowedSymbols: string[];
+  /** MAX_LIVE_SYMBOLS: distinct symbols streamed at once. Defaults to Sifting's free-tier 5; 0 = unlimited. */
+  maxLiveSymbols: number;
   corsOrigins: string[];
   /** Additional push-service hostnames allowed for subscriptions (comma-separated in EXTRA_PUSH_HOSTS). */
   extraPushHosts: string[];
@@ -69,6 +73,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath: resolve(process.cwd(), env.DB_PATH ?? './data/bandalert.db'),
     feedAdapter,
     siftingApiKey,
+    allowedSymbols: (env.ALLOWED_SYMBOLS ?? '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
+    maxLiveSymbols:
+      env.MAX_LIVE_SYMBOLS === '0' ? 0 : parseIntEnv(env.MAX_LIVE_SYMBOLS, feedAdapter === 'sifting' ? 5 : 0, 'MAX_LIVE_SYMBOLS'),
     corsOrigins: (env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean),
     extraPushHosts: (env.EXTRA_PUSH_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
     staticDir: existsSync(resolve(clientDist, 'index.html')) ? clientDist : null,
