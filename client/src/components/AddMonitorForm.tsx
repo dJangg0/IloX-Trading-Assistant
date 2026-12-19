@@ -43,7 +43,7 @@ export function AddMonitorForm({ onCreated }: Props) {
   return (
     <form className="card form" onSubmit={onSubmit}>
       <h2>Add monitor</h2>
-      <div className="row">
+      <div className="form__primary">
         <label className="field">
           <span>Symbol</span>
           <input value={symbol} onChange={(e) => setSymbol(e.target.value)} maxLength={20} required autoCapitalize="characters" />
