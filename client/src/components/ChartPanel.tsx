@@ -248,7 +248,7 @@ export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChang
       </div>
 
       <div className="chart__head">
-        <div>
+        <div className="chart__quote">
           <strong className="chart__price">{fmtPrice(price)}</strong>
           <span className={`badge ${feed === 'LIVE' ? 'badge--live' : 'badge--paused'}`}>
             {feed === 'LIVE' ? '● Live' : 'Feed Paused / Market Closed'}
@@ -263,7 +263,7 @@ export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChang
               · {monitor.fsmState === 'NEUTRAL' ? 'Neutral' : monitor.fsmState === 'ARMED_LOWER' ? 'Armed below' : 'Armed above'}
             </span>
           ) : (
-            <span className="muted">· no monitor for this timeframe (add one below for triggers and alerts)</span>
+            <span className="muted">· no monitor for this timeframe (add one in Add monitor for triggers and alerts)</span>
           )}
         </div>
       </div>

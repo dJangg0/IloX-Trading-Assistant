@@ -24,7 +24,7 @@ npm install
 npm run dev                  # http://127.0.0.1:5173 (proxies /api to :3001)
 ```
 
-Generate VAPID keys with `npx web-push generate-vapid-keys` and paste them into `server/.env`.
+Generate VAPID keys with `npx web-push generate-vapid-keys` and paste them into `server/.env`. Set `VAPID_SUBJECT` to a real `mailto:` or `https://` contact (required in production; Apple rejects example.com/localhost).
 Accounts are handled by [Clerk](https://clerk.com). Put the secret key in `server/.env` as `CLERK_SECRET_KEY`
 (and `CLERK_PUBLISHABLE_KEY`), and the publishable key in `client/.env.local` as `VITE_CLERK_PUBLISHABLE_KEY`.
 Each signed-in user has their own monitors, alerts and push devices, and sets their own band period, width (σ)

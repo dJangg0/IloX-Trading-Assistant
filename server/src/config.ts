@@ -66,7 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     legacyOwnerId: env.LEGACY_OWNER_ID?.trim() || DEFAULT_LEGACY_OWNER_ID,
     enableDebugRoutes: env.ENABLE_DEBUG_ROUTES === 'true',
     vapid: {
-      subject: env.VAPID_SUBJECT ?? 'mailto:bandalert@example.com',
+      subject: vapidSubject(env),
       publicKey,
       privateKey,
     },
@@ -85,6 +85,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     keepAlive: keepAliveConfig(env),
   };
+}
+
+const PLACEHOLDER_SUBJECT = 'mailto:bandalert@example.com';
+
+/** Apple rejects placeholder subjects (403 BadJwtToken), so production must supply a real mailto:/https: contact. */
+export function vapidSubject(env: NodeJS.ProcessEnv): string {
+  const raw = (env.VAPID_SUBJECT ?? '').trim();
+  const valid = /^(mailto:|https:\/\/)/.test(raw) && !/example\.com|localhost/i.test(raw);
+  if (valid) return raw;
+  if (env.NODE_ENV === 'production') {
+    throw new ConfigError(
+      'VAPID_SUBJECT must be a real contact starting with mailto: or https:// (not example.com/localhost); Apple rejects placeholders.',
+    );
+  }
+  console.warn(`[config] VAPID_SUBJECT is ${raw ? 'invalid' : 'missing'}; using a placeholder. Apple push will fail until it is set.`);
+  return PLACEHOLDER_SUBJECT;
 }
 
 /**

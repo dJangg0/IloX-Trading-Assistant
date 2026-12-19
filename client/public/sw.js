@@ -52,3 +52,20 @@ self.addEventListener('notificationclick', (event) => {
     })(),
   );
 });
+
+// The browser dropped/rotated our subscription. /api/subscriptions needs a Clerk token the SW does not have,
+// so only resubscribe here; the page's on-load subscribeDevice() uploads the new endpoint.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      let key = event.oldSubscription && event.oldSubscription.options && event.oldSubscription.options.applicationServerKey;
+      if (!key) {
+        const { publicKey } = await (await fetch('/api/vapid-public-key')).json();
+        const pad = '='.repeat((4 - (publicKey.length % 4)) % 4);
+        const raw = atob((publicKey + pad).replace(/-/g, '+').replace(/_/g, '/'));
+        key = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      }
+      await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    })().catch(() => {}),
+  );
+});

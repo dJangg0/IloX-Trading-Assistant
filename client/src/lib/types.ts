@@ -44,6 +44,7 @@ export interface DispatchResult {
   sent: number;
   failed: number;
   pruned: number;
+  errors?: string[];
 }
 
 export interface Health {
