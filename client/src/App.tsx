@@ -47,23 +47,23 @@ export function App() {
 
 function Landing() {
   return (
-    <div className="shell">
+    <div className="shell shell--narrow">
       <header className="topbar">
         <div className="brand">
           <img className="brand__logo" src="/logo.png" alt="" width={44} height={44} />
           <div>
             <h1>BandAlert</h1>
-            <p className="muted small">Bollinger reversion alerts, tuned by you</p>
+            <p className="muted small brand__tagline">Bollinger reversion alerts, tuned by you</p>
           </div>
         </div>
       </header>
-      <section className="card landing">
-        <h2>Get alerted when price snaps back</h2>
-        <p className="muted">
+      <section className="card hero">
+        <h2 className="hero__title">Get alerted when price snaps back</h2>
+        <p className="muted hero__lede">
           Watch commodities like gold on the timeframe you choose, set your own band and reversion settings, and get a push notification
           when a stretched price starts reverting.
         </p>
-        <div className="row">
+        <div className="hero__actions">
           <SignUpButton mode="modal">
             <button className="btn btn--primary">Create account</button>
           </SignUpButton>
@@ -151,7 +151,7 @@ function Dashboard() {
           <img className="brand__logo" src="/logo.png" alt="" width={44} height={44} />
           <div>
             <h1>BandAlert</h1>
-            <p className="muted small">Bollinger reversion monitor</p>
+            <p className="muted small brand__tagline">Bollinger reversion monitor</p>
           </div>
         </div>
         <div className="topbar__right">
@@ -163,14 +163,14 @@ function Dashboard() {
       </header>
 
       {locked && (
-        <p className="card muted" role="alert">
+        <p className="card notice" role="alert">
           Your session expired or was rejected. Reload the page or sign in again.
         </p>
       )}
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
-      {/* Main column + sidebar on desktop; a single column (in mobile order) below 1024px. */}
+      {/* Main column (chart, monitors) + side column on desktop; one column, ordered in CSS, below 1024px. */}
       <div className="layout">
         <div className="layout__main">
           <ChartPanel
@@ -190,15 +190,14 @@ function Dashboard() {
               <MonitorCard key={m.id} monitor={m} onChanged={() => void refresh()} />
             ))}
           </section>
-
-          <AlertHistory alerts={alerts} />
         </div>
 
         <div className="layout__side">
           <InstallCard />
           {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
-          <StrategyGuide />
           <AddMonitorForm onCreated={() => void refresh()} />
+          <AlertHistory alerts={alerts} />
+          <StrategyGuide />
         </div>
       </div>
     </div>
