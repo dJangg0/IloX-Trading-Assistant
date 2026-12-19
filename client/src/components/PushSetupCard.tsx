@@ -72,7 +72,13 @@ export function PushSetupCard() {
     setMessage(null);
     try {
       const r = await api.sendTest();
-      setMessage(`Test sent · delivered to ${r.sent} · failed ${r.failed} · pruned ${r.pruned}`);
+      if (r.sent === 0 && r.failed === 0) {
+        setPhase('off');
+        setError('No device is registered on the server. Re-enable notifications below to register this device.');
+      } else {
+        setMessage(`Test sent · delivered to ${r.sent} · failed ${r.failed} · pruned ${r.pruned}`);
+        if (r.failed > 0) setError(`Delivery failed: ${(r.errors ?? []).join(' | ') || 'unknown reason'}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Test failed');
     } finally {

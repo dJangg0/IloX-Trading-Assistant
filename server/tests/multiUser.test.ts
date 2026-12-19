@@ -329,11 +329,11 @@ describe('push delivery is per user', () => {
       .mockResolvedValueOnce({ statusCode: 201, body: '', headers: {} });
     const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quiet, 0);
 
-    expect(await push.dispatch(ALICE, buildTestPayload(1))).toEqual({ sent: 1, failed: 0, pruned: 0 });
+    expect(await push.dispatch(ALICE, buildTestPayload(1))).toMatchObject({ sent: 1, failed: 0, pruned: 0, errors: [] });
     expect(send).toHaveBeenCalledTimes(2);
 
     send.mockReset().mockRejectedValue(Object.assign(new Error('bad'), { statusCode: 400 }));
-    expect(await push.dispatch(ALICE, buildTestPayload(2))).toEqual({ sent: 0, failed: 1, pruned: 0 });
+    expect(await push.dispatch(ALICE, buildTestPayload(2))).toMatchObject({ sent: 0, failed: 1, pruned: 0 });
     expect(send).toHaveBeenCalledTimes(1);
   });
 

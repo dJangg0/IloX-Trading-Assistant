@@ -41,13 +41,17 @@ export async function subscribeDevice(): Promise<PushSubscription> {
   const reg = await registerServiceWorker();
   const { publicKey } = await api.vapidPublicKey();
 
-  const existing = await reg.pushManager.getSubscription();
-  const sub =
-    existing ??
-    (await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey),
-    }));
+  const serverKey = urlBase64ToUint8Array(publicKey);
+  let existing = await reg.pushManager.getSubscription();
+  // A subscription made with a different VAPID key can never receive our pushes: replace it.
+  const oldKey = existing?.options.applicationServerKey;
+  if (existing && oldKey && !sameBytes(new Uint8Array(oldKey), serverKey)) {
+    const staleEndpoint = existing.endpoint;
+    await existing.unsubscribe();
+    await api.unsubscribe(staleEndpoint).catch(() => undefined);
+    existing = null;
+  }
+  const sub = existing ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey }));
 
   const json = sub.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
@@ -63,6 +67,10 @@ export async function unsubscribeDevice(): Promise<void> {
   const endpoint = sub.endpoint;
   await sub.unsubscribe();
   await api.unsubscribe(endpoint).catch(() => undefined);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
