@@ -759,7 +759,6 @@ input[type='range']:disabled {
 /* ---- Multi-user additions ---- */
 .topbar__right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; margin-left: auto; }
 
-.landing { display: flex; flex-direction: column; gap: 12px; }
 
 .settings-grid {
   display: grid;

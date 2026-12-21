@@ -1,0 +1,64 @@
+.lp-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(7, 7, 10, 0.72);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid var(--lp-line);
+}
+
+.lp-nav__inner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 64px;
+}
+
+.lp-nav__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--lp-text);
+  text-decoration: none;
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+}
+.lp-nav__brand img { border-radius: 50%; display: block; }
+.lp-nav__brand:focus-visible,
+.lp-nav__links a:focus-visible { outline: 2px solid var(--lp-gold-hi); outline-offset: 4px; border-radius: 6px; }
+
+.lp-nav__links {
+  display: none;
+  gap: 28px;
+  margin: 0 auto;
+}
+.lp-nav__links a {
+  color: var(--lp-muted);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.95rem;
+  transition: color 0.15s ease;
+}
+.lp-nav__links a:hover { color: var(--lp-gold-hi); }
+
+.lp-nav__actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.lp-nav__actions .lp-btn { padding: 8px 14px; font-size: 0.85rem; white-space: nowrap; }
+
+/* Below 400px the wordmark would crowd the two buttons. */
+@media (max-width: 399px) {
+  .lp-nav__brand span { display: none; }
+}
+
+@media (min-width: 760px) {
+  .lp-nav__inner { height: 72px; }
+  .lp-nav__links { display: flex; }
+  .lp-nav__actions { margin-left: 0; gap: 10px; }
+  .lp-nav__actions .lp-btn { padding: 10px 20px; font-size: 0.95rem; }
+}

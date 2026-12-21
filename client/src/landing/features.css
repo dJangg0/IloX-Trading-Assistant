@@ -1,0 +1,70 @@
+.lp-feat__head { margin-bottom: clamp(32px, 5vw, 56px); }
+
+.lp-feat__steps {
+  list-style: none;
+  margin: 0 0 clamp(40px, 6vw, 72px);
+  padding: 0;
+  display: grid;
+  gap: 28px;
+  position: relative;
+}
+.lp-feat__step h3 { margin: 4px 0 6px; font-size: 1.15rem; }
+.lp-feat__step p { margin: 0; color: var(--lp-muted); line-height: 1.55; max-width: 34ch; }
+.lp-feat__num {
+  display: inline-block;
+  font-size: clamp(3rem, 2.4rem + 2.4vw, 4.5rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  position: relative;
+  z-index: 1;
+  padding-right: 14px;
+  background-color: var(--lp-black);
+}
+
+@media (min-width: 860px) {
+  .lp-feat__steps { grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  /* connecting line runs behind the numerals */
+  .lp-feat__steps::before {
+    content: '';
+    position: absolute;
+    top: clamp(1.5rem, 1.2rem + 1.2vw, 2.25rem);
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, var(--lp-gold), rgba(212, 175, 55, 0.15));
+  }
+}
+
+.lp-feat__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+@media (min-width: 640px) { .lp-feat__grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1024px) { .lp-feat__grid { grid-template-columns: repeat(3, 1fr); gap: 20px; } }
+
+.lp-feat__card {
+  --tone: var(--lp-gold);
+  padding: 24px;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.lp-feat__card:hover { border-color: color-mix(in srgb, var(--tone) 55%, transparent); transform: translateY(-2px); }
+.lp-feat__card--emerald { --tone: var(--lp-emerald); }
+.lp-feat__card--violet { --tone: var(--lp-violet); }
+.lp-feat__card--cyan { --tone: var(--lp-cyan); }
+.lp-feat__card h3 { margin: 16px 0 8px; font-size: 1.08rem; }
+.lp-feat__card p { margin: 0; color: var(--lp-muted); line-height: 1.55; font-size: 0.95rem; }
+
+.lp-feat__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent);
+}
