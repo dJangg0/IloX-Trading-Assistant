@@ -1,4 +1,4 @@
-import { SignInButton, SignUpButton, UserButton, useAuth } from '@clerk/react';
+import { UserButton, useAuth } from '@clerk/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddMonitorForm } from './components/AddMonitorForm';
 import { AlertHistory } from './components/AlertHistory';
@@ -9,6 +9,7 @@ import { IosInstallGuide } from './components/IosInstallGuide';
 import { MonitorCard } from './components/MonitorCard';
 import { PushSetupCard } from './components/PushSetupCard';
 import { StrategyGuide } from './components/StrategyGuide';
+import { Landing } from './landing/Landing';
 import { ApiError, api, setTokenGetter } from './lib/api';
 import { findNewAlerts, toToast, type ToastData } from './lib/alerts';
 import { playAlertChime } from './lib/sound';
@@ -32,7 +33,7 @@ function initialChart(): { symbol: string; timeframe: Timeframe } {
   };
 }
 
-/** Auth gate: signed-out visitors see the strategy and a sign-in prompt; data is only requested after sign-in. */
+/** Auth gate: signed-out visitors see the marketing page; data is only requested after sign-in. */
 export function App() {
   const { isLoaded, isSignedIn } = useAuth();
   if (!isLoaded) {
@@ -43,38 +44,6 @@ export function App() {
     );
   }
   return isSignedIn ? <Dashboard /> : <Landing />;
-}
-
-function Landing() {
-  return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <img className="brand__logo" src="/logo.png" alt="" width={44} height={44} />
-          <div>
-            <h1>BandAlert</h1>
-            <p className="muted small">Bollinger reversion alerts, tuned by you</p>
-          </div>
-        </div>
-      </header>
-      <section className="card landing">
-        <h2>Get alerted when price snaps back</h2>
-        <p className="muted">
-          Watch commodities like gold on the timeframe you choose, set your own band and reversion settings, and get a push notification
-          when a stretched price starts reverting.
-        </p>
-        <div className="row">
-          <SignUpButton mode="modal">
-            <button className="btn btn--primary">Create account</button>
-          </SignUpButton>
-          <SignInButton mode="modal">
-            <button className="btn btn--ghost">Sign in</button>
-          </SignInButton>
-        </div>
-      </section>
-      <StrategyGuide defaultOpen />
-    </div>
-  );
 }
 
 function Dashboard() {

@@ -1,0 +1,88 @@
+.lp-faq {
+  display: grid;
+  gap: 32px;
+}
+@media (min-width: 900px) {
+  .lp-faq { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 64px; align-items: start; }
+  .lp-faq__intro { position: sticky; top: 96px; }
+}
+
+.lp-faq__help {
+  margin-top: 28px;
+  padding: 22px;
+}
+.lp-faq__help h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.lp-faq__help p { margin: 0 0 16px; color: var(--lp-muted); line-height: 1.5; }
+
+.lp-faq__list { display: grid; gap: 12px; }
+
+.lp-faq__item { transition: border-color 0.2s ease; }
+.lp-faq__item[open],
+.lp-faq__item:hover { border-color: rgba(212, 175, 55, 0.45); }
+
+.lp-faq__item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--lp-radius);
+}
+.lp-faq__item summary::-webkit-details-marker { display: none; }
+.lp-faq__item summary:focus-visible { outline: 2px solid var(--lp-gold-hi); outline-offset: 2px; }
+
+.lp-faq__item p {
+  margin: 0;
+  padding: 0 20px 20px;
+  color: var(--lp-muted);
+  line-height: 1.6;
+}
+
+/* Plus built from two bars; the vertical bar rotates flat to form a minus when open. */
+.lp-faq__icon {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--lp-line);
+  transition: transform 0.25s ease, border-color 0.2s ease;
+}
+.lp-faq__icon::before,
+.lp-faq__icon::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 12px;
+  height: 2px;
+  margin: -1px 0 0 -6px;
+  border-radius: 2px;
+  background: var(--lp-gold);
+  transition: transform 0.25s ease;
+}
+.lp-faq__icon::after { transform: rotate(90deg); }
+.lp-faq__item[open] .lp-faq__icon { transform: rotate(180deg); border-color: var(--lp-gold); }
+.lp-faq__item[open] .lp-faq__icon::after { transform: rotate(0deg); }
+
+/* Final CTA band */
+.lp-cta { padding: 0 0 clamp(56px, 9vw, 112px); }
+
+.lp-cta__card {
+  position: relative;
+  overflow: hidden;
+  text-align: center;
+  padding: clamp(40px, 7vw, 80px) clamp(20px, 5vw, 64px);
+  border-radius: calc(var(--lp-radius) + 6px);
+  border: 1px solid rgba(212, 175, 55, 0.55);
+  background:
+    radial-gradient(600px 260px at 50% 0%, rgba(212, 175, 55, 0.28), transparent 70%),
+    radial-gradient(420px 240px at 0% 100%, rgba(139, 92, 246, 0.18), transparent 70%),
+    radial-gradient(420px 240px at 100% 100%, rgba(34, 211, 238, 0.12), transparent 70%),
+    var(--lp-ink);
+  box-shadow: 0 0 80px -20px rgba(212, 175, 55, 0.45), inset 0 1px 0 rgba(245, 215, 122, 0.2);
+}
+.lp-cta__card .lp-lead { margin: 0 auto 28px; }
