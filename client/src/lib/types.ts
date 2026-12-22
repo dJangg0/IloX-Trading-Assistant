@@ -5,10 +5,56 @@ export type FsmState = 'NEUTRAL' | 'ARMED_LOWER' | 'ARMED_UPPER';
 export type Direction = 'BULL_REVERSION' | 'BEAR_REVERSION';
 export type FeedStatus = 'LIVE' | 'STALE';
 
+export type StrategyId =
+  | 'bollinger_reversion'
+  | 'asian_breakout'
+  | 'orb'
+  | 'donchian'
+  | 'judas'
+  | 'pd_sweep'
+  | 'turtle_soup';
+export type Side = 'LONG' | 'SHORT';
+export type Stage = 'READY' | 'TRIGGERED' | 'CANCELLED' | 'EXIT';
+
+/** A rule strategy from GET /api/strategies. Bollinger Reversion is not listed there. */
+export interface StrategyMeta {
+  id: StrategyId;
+  label: string;
+  experimental: boolean;
+  timeframes: Timeframe[];
+  defaults: Record<string, unknown>;
+}
+
+export interface SignalDto {
+  id: string;
+  ruleId: string;
+  strategy: StrategyId;
+  symbol: string;
+  timeframe: Timeframe;
+  setupKey: string;
+  stage: Stage;
+  side: Side;
+  entry: number;
+  stop: number;
+  target: number | null;
+  maxChase: number;
+  trendScore: number | null;
+  trendLabel: string | null;
+  outcomeR: number | null;
+  exitReason: 'stop' | 'target' | 'trail' | 'time' | null;
+  missed: boolean;
+  reason: string;
+  expiresAtMs: number;
+  atMs: number;
+  createdAt: string;
+}
+
 export interface MonitorView {
   id: string;
   symbol: string;
   timeframe: Timeframe;
+  strategy: StrategyId;
+  params: Record<string, unknown>;
   isActive: boolean;
   reversionPct: number;
   bbPeriod: number;

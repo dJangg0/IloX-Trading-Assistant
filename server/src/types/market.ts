@@ -10,9 +10,12 @@ export const TIMEFRAME_MS: Record<Timeframe, number> = {
   '4h': 14_400_000,
 };
 
+/** Daily candles on the 17:00 New York boundary. Store-only: never offered for Bollinger monitors. */
+export type CandleTimeframe = Timeframe | '1d';
+
 export interface Candle {
   symbol: string;
-  timeframe: Timeframe;
+  timeframe: CandleTimeframe;
   openTimeMs: number; // UTC candle open timestamp in milliseconds
   open: number;
   high: number;

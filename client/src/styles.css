@@ -783,3 +783,4 @@ input[type='range']:disabled {
 
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand__logo { width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0; }
+.guide details { margin-top: 10px; }

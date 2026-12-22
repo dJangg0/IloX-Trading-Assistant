@@ -15,7 +15,8 @@ export function Strategies() {
             Unlock strategies as you <span className="lp-gold-text">level up</span>
           </h2>
           <p className="lp-lead">
-            Bollinger Reversion is live today. The rest of the playbook rolls out by tier, from single-indicator setups to a custom builder.
+            Bollinger Reversion and six gold strategies are live today. Three are experimental: close to a coin flip in published tests.
+            ILOX sends the idea; you decide and place every order.
           </p>
           <ul className="lp-strat__legend" aria-label="Plan tiers">
             {PLANS.map((p) => (
@@ -33,7 +34,13 @@ export function Strategies() {
               <li key={s.name} className={`lp-card lp-strat__card lp-strat__card--${plan.id}`}>
                 <div className="lp-strat__top">
                   <span className={`lp-strat__chip lp-strat__chip--${plan.id}`}>{plan.name}</span>
-                  {s.live ? <span className="lp-strat__live">Live</span> : <span className="lp-strat__soon">Coming soon</span>}
+                  {s.experimental ? (
+                    <span className="lp-strat__soon">Experimental</span>
+                  ) : s.live ? (
+                    <span className="lp-strat__live">Live</span>
+                  ) : (
+                    <span className="lp-strat__soon">Coming soon</span>
+                  )}
                 </div>
                 <h3>{s.name}</h3>
                 <p>{s.indicators}</p>

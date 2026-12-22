@@ -6,6 +6,7 @@ import type { ChartService } from './chartService.js';
 import { HttpError } from './errors.js';
 import { normalizeSymbol, type MonitorService } from './monitorService.js';
 import { buildTestPayload, type PushService } from './pushService.js';
+import { STRATEGIES } from './strategies/registry.js';
 import { TIMEFRAMES, type Timeframe } from './types/market.js';
 
 export interface RouteDeps {
@@ -172,20 +173,56 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     async (req) => service.listAlerts(req.userId, req.query.limit ?? 50),
   );
 
+  app.get('/api/strategies', async () => ({
+    strategies: Object.values(STRATEGIES).map((s) => ({
+      id: s.id,
+      label: s.label,
+      experimental: s.experimental,
+      timeframes: s.timeframes,
+      defaults: s.defaults,
+    })),
+  }));
+
+  app.get<{ Querystring: { ruleId?: string; limit?: number } }>(
+    '/api/signals',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: {
+            ruleId: { type: 'string', minLength: 1, maxLength: 64 },
+            limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+          },
+        },
+      },
+    },
+    async (req) => ({ signals: service.listSignals(req.userId, req.query.ruleId ?? null, req.query.limit ?? 50) }),
+  );
+
   // ---- Monitors (per user) ----------------------------------------------------
 
   app.post<{
-    Body: { symbol: string; timeframe: Timeframe; reversionPct?: number; bbPeriod?: number; bbStdDev?: number };
+    Body: {
+      symbol: string;
+      timeframe?: Timeframe;
+      strategy?: string;
+      params?: Record<string, unknown>;
+      reversionPct?: number;
+      bbPeriod?: number;
+      bbStdDev?: number;
+    };
   }>(
     '/api/monitors',
     {
       schema: {
         body: {
           type: 'object',
-          required: ['symbol', 'timeframe'],
+          required: ['symbol'],
           properties: {
             symbol: { type: 'string', minLength: 1, maxLength: 40 },
             timeframe: { type: 'string', enum: TIMEFRAME_ENUM },
+            strategy: { type: 'string', minLength: 1, maxLength: 40 },
+            params: { type: 'object' },
             reversionPct: { type: 'number' },
             bbPeriod: { type: 'number' },
             bbStdDev: { type: 'number' },

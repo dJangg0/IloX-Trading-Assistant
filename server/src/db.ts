@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import type { Direction, FsmState } from './bollingerEngine.js';
+import type { ExitReason, Side, Stage, StrategyId } from './strategies/types.js';
 import type { Timeframe } from './types/market.js';
 
 export type Db = Database.Database;
@@ -19,6 +20,11 @@ export interface RuleRow {
   lastTriggeredAt: string | null;
   isActive: boolean;
   createdAt: string;
+  strategy: StrategyId;
+  /** Parsed JSON; validated by the strategy's parseParams. */
+  params: unknown;
+  /** Raw JSON strategy state, null until the rule has run. */
+  state: string | null;
 }
 
 export interface SubscriptionRow {
@@ -72,6 +78,9 @@ interface RawRule {
   last_triggered_at: string | null;
   is_active: number;
   created_at: string;
+  strategy: StrategyId;
+  params: string;
+  state: string | null;
 }
 
 interface RawSubscription {
@@ -98,6 +107,58 @@ interface RawAlert {
   created_at: string;
 }
 
+export interface SignalRow {
+  id: string;
+  userId: string;
+  ruleId: string;
+  strategy: StrategyId;
+  symbol: string;
+  timeframe: Timeframe;
+  setupKey: string;
+  stage: Stage;
+  side: Side;
+  entry: number;
+  stop: number;
+  target: number | null;
+  maxChase: number;
+  trendScore: number | null;
+  outcomeR: number | null;
+  exitReason: ExitReason | null;
+  exitPrice: number | null;
+  missed: boolean;
+  reason: string;
+  expiresAtMs: number;
+  atMs: number;
+  createdAt: string;
+}
+
+export type InsertSignal = Omit<SignalRow, 'createdAt'>;
+
+interface RawSignal {
+  id: string;
+  user_id: string;
+  rule_id: string;
+  strategy: StrategyId;
+  symbol: string;
+  timeframe: Timeframe;
+  setup_key: string;
+  stage: Stage;
+  side: Side;
+  entry: number;
+  stop: number;
+  target: number | null;
+  max_chase: number;
+  trend_score: number | null;
+  outcome_r: number | null;
+  exit_reason: ExitReason | null;
+  exit_price: number | null;
+  missed: number;
+  reason: string;
+  expires_at_ms: number;
+  at_ms: number;
+  created_at: string;
+}
+
 /** Rules are per user: two users can monitor the same symbol and timeframe independently. */
 const rulesDdl = (name: string) => `
 CREATE TABLE ${name} (
@@ -113,7 +174,10 @@ CREATE TABLE ${name} (
     last_triggered_at DATETIME,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(user_id, symbol, timeframe)
+    strategy TEXT NOT NULL DEFAULT 'bollinger_reversion',
+    params TEXT NOT NULL DEFAULT '{}',
+    state TEXT,
+    UNIQUE(user_id, symbol, timeframe, strategy)
 )`;
 
 const SCHEMA = `
@@ -145,6 +209,33 @@ CREATE TABLE IF NOT EXISTS alert_history (
     FOREIGN KEY(rule_id) REFERENCES monitor_rules(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS signals (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL REFERENCES monitor_rules(id) ON DELETE CASCADE,
+    strategy TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    setup_key TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN ('READY','TRIGGERED','CANCELLED','EXIT')),
+    side TEXT NOT NULL CHECK (side IN ('LONG','SHORT')),
+    entry REAL NOT NULL,
+    stop REAL NOT NULL,
+    target REAL,
+    max_chase REAL NOT NULL,
+    trend_score REAL,
+    outcome_r REAL,
+    exit_reason TEXT,
+    exit_price REAL,
+    missed INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(rule_id, setup_key, stage)
+);
+
+CREATE INDEX IF NOT EXISTS idx_signals_user ON signals(user_id, at_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_alert_history_created_at ON alert_history(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alert_history_user ON alert_history(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
@@ -199,6 +290,33 @@ function migrateToMultiUser(db: Db, legacyOwnerId: string): void {
   }
 }
 
+/**
+ * Adds the strategy columns to monitor_rules and widens its uniqueness to (user, symbol, timeframe, strategy).
+ * Same rebuild as migrateToMultiUser, with foreign keys off so the alert history survives. Idempotent.
+ */
+function migrateToStrategies(db: Db): void {
+  const rules = columnsOf(db, 'monitor_rules');
+  if (rules.length === 0 || rules.includes('strategy')) return;
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec(rulesDdl('monitor_rules_new'));
+      db.exec(
+        `INSERT INTO monitor_rules_new
+           (id, user_id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct, fsm_state,
+            last_armed_price, last_triggered_at, is_active, created_at)
+         SELECT id, user_id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct, fsm_state,
+                last_armed_price, last_triggered_at, is_active, created_at
+         FROM monitor_rules`,
+      );
+      db.exec('DROP TABLE monitor_rules');
+      db.exec('ALTER TABLE monitor_rules_new RENAME TO monitor_rules');
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
 /** Opens (or creates) the SQLite file with the handoff §5.1 pragmas and applies the schema. */
 export function openDb(path: string, opts: OpenDbOptions = {}): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -209,6 +327,7 @@ export function openDb(path: string, opts: OpenDbOptions = {}): Db {
   db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
   migrateToMultiUser(db, opts.legacyOwnerId ?? DEFAULT_LEGACY_OWNER_ID);
+  migrateToStrategies(db);
   db.exec(SCHEMA);
   return db;
 }
@@ -226,6 +345,36 @@ function toRule(r: RawRule): RuleRow {
     lastArmedPrice: r.last_armed_price,
     lastTriggeredAt: r.last_triggered_at,
     isActive: r.is_active === 1,
+    createdAt: r.created_at,
+    strategy: r.strategy,
+    params: JSON.parse(r.params) as unknown,
+    state: r.state,
+  };
+}
+
+function toSignal(r: RawSignal): SignalRow {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    ruleId: r.rule_id,
+    strategy: r.strategy,
+    symbol: r.symbol,
+    timeframe: r.timeframe,
+    setupKey: r.setup_key,
+    stage: r.stage,
+    side: r.side,
+    entry: r.entry,
+    stop: r.stop,
+    target: r.target,
+    maxChase: r.max_chase,
+    trendScore: r.trend_score,
+    outcomeR: r.outcome_r,
+    exitReason: r.exit_reason,
+    exitPrice: r.exit_price,
+    missed: r.missed === 1,
+    reason: r.reason,
+    expiresAtMs: r.expires_at_ms,
+    atMs: r.at_ms,
     createdAt: r.created_at,
   };
 }
@@ -265,10 +414,11 @@ export class Repo {
     this.stmts = {
       listRules: db.prepare<[], RawRule>('SELECT * FROM monitor_rules ORDER BY created_at, id'),
       getRule: db.prepare<[string], RawRule>('SELECT * FROM monitor_rules WHERE id = ?'),
-      insertRule: db.prepare<[string, string, string, Timeframe, number, number, number]>(
-        `INSERT INTO monitor_rules (id, user_id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      insertRule: db.prepare<[string, string, string, Timeframe, number, number, number, string, string]>(
+        `INSERT INTO monitor_rules (id, user_id, symbol, timeframe, bb_period, bb_std_dev, reversion_pct, strategy, params)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
+      updateState: db.prepare<[string, string]>('UPDATE monitor_rules SET state = ? WHERE id = ?'),
       updateBands: db.prepare<[number, number, string]>(
         'UPDATE monitor_rules SET bb_period = ?, bb_std_dev = ? WHERE id = ?',
       ),
@@ -297,6 +447,27 @@ export class Repo {
       ),
       listAlertsFor: db.prepare<[string, string, string, number], RawAlert>(
         'SELECT * FROM alert_history WHERE user_id = ? AND symbol = ? AND timeframe = ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      ),
+
+      insertSignal: db.prepare(
+        `INSERT OR IGNORE INTO signals
+           (id, user_id, rule_id, strategy, symbol, timeframe, setup_key, stage, side, entry, stop, target, max_chase,
+            trend_score, outcome_r, exit_reason, exit_price, missed, reason, expires_at_ms, at_ms)
+         VALUES (@id, @userId, @ruleId, @strategy, @symbol, @timeframe, @setupKey, @stage, @side, @entry, @stop, @target,
+                 @maxChase, @trendScore, @outcomeR, @exitReason, @exitPrice, @missed, @reason, @expiresAtMs, @atMs)`,
+      ),
+      listSignals: db.prepare<[string, string | null, string | null, number], RawSignal>(
+        'SELECT * FROM signals WHERE user_id = ? AND (? IS NULL OR rule_id = ?) ORDER BY at_ms DESC, rowid DESC LIMIT ?',
+      ),
+      wasPushed: db.prepare<[string, string], { n: number }>(
+        `SELECT COUNT(*) AS n FROM signals WHERE rule_id = ? AND setup_key = ? AND stage IN ('READY', 'TRIGGERED') AND missed = 0`,
+      ),
+      openTriggered: db.prepare<[string, string, Side, string], RawSignal>(
+        `SELECT * FROM signals s
+         WHERE s.user_id = ? AND s.symbol = ? AND s.side = ? AND s.rule_id <> ? AND s.stage = 'TRIGGERED'
+           AND NOT EXISTS (SELECT 1 FROM signals e WHERE e.rule_id = s.rule_id AND e.setup_key = s.setup_key
+                           AND e.stage IN ('EXIT', 'CANCELLED'))
+         ORDER BY s.at_ms DESC LIMIT 1`,
       ),
 
       upsertSubscription: db.prepare<[string, string, string, string, string, string | null]>(
@@ -334,6 +505,8 @@ export class Repo {
     bbPeriod: number;
     bbStdDev: number;
     reversionPct: number;
+    strategy?: StrategyId;
+    params?: unknown;
   }): void {
     this.stmts.insertRule.run(
       input.id,
@@ -343,7 +516,34 @@ export class Repo {
       input.bbPeriod,
       input.bbStdDev,
       input.reversionPct,
+      input.strategy ?? 'bollinger_reversion',
+      JSON.stringify(input.params ?? {}),
     );
+  }
+
+  updateState(id: string, state: string): void {
+    this.stmts.updateState.run(state, id);
+  }
+
+  /** INSERT OR IGNORE on UNIQUE(rule_id, setup_key, stage). Returns false for a duplicate. */
+  insertSignal(s: InsertSignal): boolean {
+    return this.stmts.insertSignal.run({ ...s, missed: s.missed ? 1 : 0 }).changes > 0;
+  }
+
+  /** Newest first. */
+  listSignals(userId: string, ruleId: string | null, limit: number): SignalRow[] {
+    return this.stmts.listSignals.all(userId, ruleId, ruleId, limit).map(toSignal);
+  }
+
+  /** True when the trader was sent this setup's READY or TRIGGERED, so its CANCELLED/EXIT means something to them. */
+  wasPushed(ruleId: string, setupKey: string): boolean {
+    return this.stmts.wasPushed.get(ruleId, setupKey)!.n > 0;
+  }
+
+  /** Latest TRIGGERED on `side` from another of the user's rules on `symbol` that has no EXIT or CANCELLED yet. */
+  openTriggered(userId: string, symbol: string, side: Side, exceptRuleId: string): SignalRow | undefined {
+    const row = this.stmts.openTriggered.get(userId, symbol, side, exceptRuleId);
+    return row ? toSignal(row) : undefined;
   }
 
   updateBands(id: string, bbPeriod: number, bbStdDev: number): void {

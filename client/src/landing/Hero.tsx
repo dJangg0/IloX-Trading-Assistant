@@ -1,9 +1,12 @@
 import { SignUpButton } from '@clerk/react';
+import { STRATEGIES } from './plans';
 import './hero.css';
 
+const LIVE = STRATEGIES.filter((s) => s.live).length;
+
 const STATS = [
-  ['1', 'live strategy today'],
-  ['10', 'more on the roadmap'],
+  [String(LIVE), `live strategies, ${STRATEGIES.filter((s) => s.experimental).length} experimental`],
+  [String(STRATEGIES.length - LIVE), 'more on the roadmap'],
   ['5', 'live symbols'],
   ['Push', 'alerts to your phone'],
 ];

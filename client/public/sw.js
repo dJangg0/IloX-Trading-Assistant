@@ -22,10 +22,17 @@ self.addEventListener('push', (event) => {
   const timestamp = typeof data.timestamp === 'number' ? data.timestamp : Date.now();
   const symbol = data.symbol || 'ALERT';
   const timeframe = data.timeframe || 'NA';
+  let body = data.body || '';
+  // Strategy signals: the server leaves wall-clock times out so they show in the device's own time zone.
+  const signal = data.signal;
+  if (signal && (signal.stage === 'READY' || signal.stage === 'TRIGGERED') && Number.isFinite(signal.expiresAtMs)) {
+    const until = new Date(signal.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    body = `${body}\nValid until ${until}`;
+  }
 
   event.waitUntil(
     self.registration.showNotification(data.title || 'BandAlert', {
-      body: data.body || '',
+      body,
       tag: `${symbol}-${timeframe}-${timestamp}`,
       renotify: true,
       // Stays on screen until dismissed and buzzes hard (Android/desktop; iOS ignores both and plays its default sound).
