@@ -4,16 +4,23 @@ export interface Strategy {
   name: string;
   /** Indicators the strategy combines. */
   indicators: string;
-  /** True for the strategy the alert engine actually runs today; the rest are on the roadmap. */
+  /** True for strategies the alert engine actually runs today; the rest are on the roadmap. */
   live?: boolean;
+  /** Live but close to a coin flip in published tests. */
+  experimental?: boolean;
 }
 
 export const STRATEGIES: Strategy[] = [
   { name: 'Bollinger Reversion', indicators: 'Bollinger Bands', live: true },
+  { name: 'Asian Breakout', indicators: 'Gold · Asian session range', live: true },
+  { name: 'Opening Range Breakout', indicators: 'Gold · Asia, London and New York opens', live: true },
+  { name: 'Donchian Breakout', indicators: 'Gold · 20-candle channel', live: true },
+  { name: 'Judas Swing', indicators: 'Gold · false break of the Asian range', live: true, experimental: true },
+  { name: 'Previous-Day Sweep', indicators: "Gold · yesterday's high and low", live: true, experimental: true },
+  { name: 'Turtle Soup', indicators: 'Gold · failed 20-day break', live: true, experimental: true },
   { name: 'RSI Exhaustion', indicators: 'RSI' },
   { name: 'MACD Momentum Cross', indicators: 'MACD + Signal' },
   { name: 'EMA Ribbon Trend', indicators: 'EMA 8/21/55' },
-  { name: 'VWAP Reclaim', indicators: 'VWAP + Volume' },
   { name: 'Stochastic Snapback', indicators: 'Stochastic + BB' },
   { name: 'Keltner Breakout', indicators: 'Keltner + ATR' },
   { name: 'Supertrend Flip', indicators: 'Supertrend + ATR' },
@@ -46,7 +53,7 @@ export const PLANS: Plan[] = [
     monthly: 0,
     yearly: 0,
     strategies: 2,
-    features: ['1–2 single-indicator strategies', 'Push alerts', 'Gold & silver feeds'],
+    features: ['Bollinger Reversion + Asian Breakout', 'Push alerts', 'Gold & silver feeds'],
   },
   {
     id: 'standard',
