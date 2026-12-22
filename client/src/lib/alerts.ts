@@ -1,5 +1,6 @@
-import { fmtPct, fmtPrice } from './format';
-import type { AlertView } from './types';
+import { fmtClock, fmtPct, fmtPrice, fmtR } from './format';
+import { stageWord } from './strategy';
+import type { AlertView, SignalDto } from './types';
 
 export interface ToastData {
   id: string;
@@ -9,7 +10,7 @@ export interface ToastData {
 }
 
 /** Alerts not seen before. Used so a pop-up appears only for alerts that arrive while the page is open. */
-export function findNewAlerts(seen: ReadonlySet<string>, alerts: readonly AlertView[]): AlertView[] {
+export function findNewAlerts<T extends { id: string }>(seen: ReadonlySet<string>, alerts: readonly T[]): T[] {
   return alerts.filter((a) => !seen.has(a.id));
 }
 
@@ -27,4 +28,31 @@ export function toToast(a: AlertView): ToastData {
     body: `@ ${fmtPrice(a.triggerPrice)}${retraced}`,
     tone: bull ? 'bull' : 'bear',
   };
+}
+
+/** Toast for a strategy signal, worded like its push: a trade idea, never an open position. */
+export function signalToast(s: SignalDto, label: string): ToastData {
+  return {
+    id: `signal:${s.id}`,
+    title: `${stageWord(s.stage, s.strategy)} · ${label} · ${s.symbol}`,
+    body: signalText(s),
+    tone: s.side === 'LONG' ? 'bull' : 'bear',
+  };
+}
+
+/** One line per signal: levels and expiry while the idea is open, the reason (and result in R) once it ended. */
+export function signalText(s: SignalDto): string {
+  const long = s.side === 'LONG';
+  const levels = `Stop ${fmtPrice(s.stop)} · ${s.target === null ? 'No fixed target' : `Target ${fmtPrice(s.target)}`}`;
+  const tail = `Valid until ${fmtClock(s.expiresAtMs)}${s.trendLabel ? ` · ${s.trendLabel}` : ''}`;
+  switch (s.stage) {
+    case 'READY':
+      return `${long ? 'Buy above' : 'Sell below'} ${fmtPrice(s.entry)} · ${levels} · ${tail}`;
+    case 'TRIGGERED':
+      return `${long ? 'Buy' : 'Sell'} near ${fmtPrice(s.entry)}, not beyond ${fmtPrice(s.maxChase)} · ${levels} · ${tail}`;
+    case 'EXIT':
+      return `${s.reason} · Result ${fmtR(s.outcomeR)}`;
+    case 'CANCELLED':
+      return s.reason;
+  }
 }

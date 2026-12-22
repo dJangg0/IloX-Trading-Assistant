@@ -1,4 +1,14 @@
-import type { AlertView, ChartResponse, DispatchResult, Health, MonitorView, Timeframe } from './types';
+import type {
+  AlertView,
+  ChartResponse,
+  DispatchResult,
+  Health,
+  MonitorView,
+  SignalDto,
+  StrategyId,
+  StrategyMeta,
+  Timeframe,
+} from './types';
 
 type TokenGetter = () => Promise<string | null>;
 let getToken: TokenGetter = async () => null;
@@ -62,6 +72,11 @@ export const api = {
   vapidPublicKey: () => request<{ publicKey: string }>('/api/vapid-public-key', { public: true }),
   monitors: () => request<MonitorView[]>('/api/monitors'),
   alerts: (limit = 50) => request<AlertView[]>(`/api/alerts?limit=${limit}`),
+  getStrategies: () => request<{ strategies: StrategyMeta[] }>('/api/strategies').then((r) => r.strategies),
+  getSignals: ({ ruleId, limit = 50 }: { ruleId?: string; limit?: number } = {}) =>
+    request<{ signals: SignalDto[] }>(
+      `/api/signals?limit=${limit}${ruleId ? `&ruleId=${encodeURIComponent(ruleId)}` : ''}`,
+    ).then((r) => r.signals),
   chart: (symbol: string, timeframe: Timeframe, limit = 200) =>
     request<ChartResponse>(`/api/chart?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}&limit=${limit}`),
 
@@ -70,7 +85,14 @@ export const api = {
   unsubscribe: (endpoint: string) =>
     request<{ removed: boolean }>('/api/subscriptions', { method: 'DELETE', body: { endpoint } }),
 
-  createMonitor: (input: MonitorSettingsInput & { symbol: string; timeframe: Timeframe }) =>
+  createMonitor: (
+    input: MonitorSettingsInput & {
+      symbol: string;
+      timeframe: Timeframe;
+      strategy?: StrategyId;
+      params?: Record<string, unknown>;
+    },
+  ) =>
     request<MonitorView>('/api/monitors', { method: 'POST', body: input }),
   updateMonitor: (id: string, patch: MonitorSettingsInput & { isActive?: boolean }) =>
     request<MonitorView>(`/api/monitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),

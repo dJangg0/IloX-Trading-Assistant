@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CandlestickSeries,
   LineSeries,
@@ -15,10 +15,14 @@ import {
 } from 'lightweight-charts';
 import { api } from '../lib/api';
 import { fmtPrice } from '../lib/format';
-import { TIMEFRAMES, type ChartResponse, type MonitorView, type Timeframe } from '../lib/types';
+import { SESSIONS, gmtLabel, sessionBoxes } from '../lib/sessions';
+import { BOLLINGER, activeSignals } from '../lib/strategy';
+import { SessionBoxesPrimitive } from './sessionBoxesPrimitive';
+import { TIMEFRAMES, type ChartResponse, type MonitorView, type SignalDto, type Timeframe } from '../lib/types';
 
 const POLL_MS = 3_000;
 const CANDLES = 200;
+const TF_MS: Record<Timeframe, number> = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000 };
 
 const COLORS = {
   up: '#34d399',
@@ -34,6 +38,7 @@ const COLORS = {
 interface Props {
   symbols: string[];
   monitors: MonitorView[];
+  signals: SignalDto[];
   symbol: string;
   timeframe: Timeframe;
   onSymbolChange: (s: string) => void;
@@ -46,10 +51,11 @@ interface SeriesSet {
   middle: ISeriesApi<'Line'>;
   lower: ISeriesApi<'Line'>;
   markers: ISeriesMarkersPluginApi<Time>;
+  sessions: SessionBoxesPrimitive;
   triggerLines: IPriceLine[];
 }
 
-export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChange, onTimeframeChange }: Props) {
+export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSymbolChange, onTimeframeChange }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<SeriesSet | null>(null);
@@ -91,8 +97,11 @@ export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChang
         crosshairMarkerVisible: false,
       });
 
+    const sessions = new SessionBoxesPrimitive();
+    candles.attachPrimitive(sessions);
     seriesRef.current = {
       candles,
+      sessions,
       upper: line(COLORS.band, LineStyle.Solid),
       middle: line(COLORS.mid, LineStyle.Dotted),
       lower: line(COLORS.band, LineStyle.Solid),
@@ -202,7 +211,33 @@ export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChang
     }
   }, [data]);
 
-  const monitor = monitors.find((m) => m.symbol === symbol && m.timeframe === timeframe) ?? null;
+  // Asian range and Tokyo, London and New York opening ranges, drawn behind the candles.
+  const boxes = useMemo(() => (data ? sessionBoxes(data.candles, TF_MS[data.timeframe]) : []), [data]);
+  useEffect(() => seriesRef.current?.sessions.setBoxes(boxes), [boxes]);
+
+  // Entry, stop and target of strategy ideas still in play on this symbol (READY or TRIGGERED).
+  const ruleIds = new Set(monitors.filter((m) => m.symbol === symbol && m.strategy !== BOLLINGER).map((m) => m.id));
+  const ideas = activeSignals(signals.filter((x) => ruleIds.has(x.ruleId)), Date.now());
+  const ideasKey = ideas.map((x) => x.id).join();
+  useEffect(() => {
+    const s = seriesRef.current;
+    if (!s) return;
+    const line = (price: number, color: string, title: string) =>
+      s.candles.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title });
+    const lines = ideas.flatMap((x) => [
+      line(x.entry, COLORS.band, `${x.side === 'LONG' ? 'Long' : 'Short'} entry`),
+      line(x.stop, COLORS.down, 'Stop'),
+      ...(x.target === null ? [] : [line(x.target, COLORS.up, 'Target')]),
+    ]);
+    return () => {
+      // The chart may already be gone on unmount.
+      if (seriesRef.current === s) for (const l of lines) s.candles.removePriceLine(l);
+    };
+    // Keyed on signal ids: a signal's levels never change.
+  }, [ideasKey]);
+
+  const monitor =
+    monitors.find((m) => m.symbol === symbol && m.timeframe === timeframe && m.strategy === BOLLINGER) ?? null;
   const last = data?.candles.at(-1);
   const price = data?.live.price ?? last?.close ?? null;
   const feed = data?.live.feedStatus ?? 'STALE';
@@ -258,6 +293,11 @@ export function ChartPanel({ symbols, monitors, symbol, timeframe, onSymbolChang
         <div className="legend small">
           <span className="sw sw--band" /> Bollinger 20, 2σ
           <span className="sw sw--mid" /> Middle
+          {SESSIONS.map((x) => (
+            <span key={x.name}>
+              <span className="sw" style={{ background: x.color }} /> {x.name} {x.start} ({gmtLabel(x.zone, Date.now())})
+            </span>
+          ))}
           {monitor ? (
             <span className="muted">
               · {monitor.fsmState === 'NEUTRAL' ? 'Neutral' : monitor.fsmState === 'ARMED_LOWER' ? 'Armed below' : 'Armed above'}
