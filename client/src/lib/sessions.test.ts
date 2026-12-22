@@ -31,7 +31,15 @@ test('follows the March weeks when New York has changed clocks and London has no
 
 test('skips sessions whose window does not fit the timeframe', () => {
   const names = sessionBoxes(bars('2026-12-22T00:00:00Z', 24, 3_600_000), 3_600_000).map((b) => b.name);
-  assert.deepEqual(names, ['Asian range']); // the 30- and 20-minute ranges can't be drawn from 1h candles
+  assert.deepEqual(names, ['Asian range', 'Judas range']); // the 30- and 20-minute ranges can't be drawn from 1h candles
+});
+
+test('the Judas range runs 20:00 to midnight New York, across the UTC date', () => {
+  // December: 20:00–00:00 NY = 01:00Z–05:00Z the next UTC day.
+  const judas = sessionBoxes(bars('2026-12-22T00:00:00Z', 72), M5, ['Judas range']);
+  assert.equal(judas.length, 1);
+  assert.equal(new Date(judas[0].from * 1000).toISOString(), '2026-12-22T01:00:00.000Z');
+  assert.equal(new Date(judas[0].to * 1000).toISOString(), '2026-12-22T04:55:00.000Z');
 });
 
 test('boxes the Tokyo open 09:00–09:30 Tokyo time (00:00Z–00:30Z)', () => {
