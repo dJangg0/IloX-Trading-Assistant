@@ -15,13 +15,17 @@ import {
 } from 'lightweight-charts';
 import { api } from '../lib/api';
 import { fmtPrice } from '../lib/format';
+import { donchianChannel, priorDaysLevels, type Levels } from '../lib/overlays';
+import type { Screen } from '../lib/screens';
 import { SESSIONS, gmtLabel, sessionBoxes } from '../lib/sessions';
-import { BOLLINGER, activeSignals } from '../lib/strategy';
+import { activeSignals } from '../lib/strategy';
 import { SessionBoxesPrimitive } from './sessionBoxesPrimitive';
-import { TIMEFRAMES, type ChartResponse, type MonitorView, type SignalDto, type Timeframe } from '../lib/types';
+import type { ChartResponse, MonitorView, SignalDto, Timeframe } from '../lib/types';
 
 const POLL_MS = 3_000;
 const CANDLES = 200;
+/** Daily levels change once a day; the 1h history behind them is cached server-side until the next hourly close. */
+const LEVELS_POLL_MS = 5 * 60_000;
 const TF_MS: Record<Timeframe, number> = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000 };
 
 const COLORS = {
@@ -29,6 +33,8 @@ const COLORS = {
   down: '#f87171',
   band: '#f59e0b',
   mid: '#94a3b8',
+  channel: '#38bdf8',
+  level: '#c084fc',
   text: '#8b96a8',
   grid: '#162033',
   border: '#1f2a3d',
@@ -36,26 +42,43 @@ const COLORS = {
 };
 
 interface Props {
+  screen: Screen;
   symbols: string[];
+  /** The screen's own monitors and signals only. */
   monitors: MonitorView[];
   signals: SignalDto[];
   symbol: string;
+  /** Rule strategies run on gold only, so their screens lock the symbol. */
+  symbolLocked: boolean;
   timeframe: Timeframe;
+  timeframes: readonly Timeframe[];
   onSymbolChange: (s: string) => void;
   onTimeframeChange: (tf: Timeframe) => void;
 }
 
 interface SeriesSet {
   candles: ISeriesApi<'Candlestick'>;
-  upper: ISeriesApi<'Line'>;
-  middle: ISeriesApi<'Line'>;
-  lower: ISeriesApi<'Line'>;
+  /** Bollinger upper/middle/lower or Donchian upper/lower, depending on the screen. */
+  lines: ISeriesApi<'Line'>[];
   markers: ISeriesMarkersPluginApi<Time>;
   sessions: SessionBoxesPrimitive;
   triggerLines: IPriceLine[];
 }
 
-export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSymbolChange, onTimeframeChange }: Props) {
+/** One strategy's chart. Mounted per screen (keyed by strategy), so its series match the screen's overlay. */
+export function ChartPanel({
+  screen,
+  symbols,
+  monitors,
+  signals,
+  symbol,
+  symbolLocked,
+  timeframe,
+  timeframes,
+  onSymbolChange,
+  onTimeframeChange,
+}: Props) {
+  const { overlay } = screen;
   const hostRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<SeriesSet | null>(null);
@@ -63,10 +86,12 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
   const [data, setData] = useState<ChartResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [symbolDraft, setSymbolDraft] = useState(symbol);
+  // undefined while loading, null when the history is too short.
+  const [levels, setLevels] = useState<Levels | null | undefined>(undefined);
 
   useEffect(() => setSymbolDraft(symbol), [symbol]);
 
-  // Create the chart once. autoSize keeps it responsive to the container.
+  // Create the chart once per screen. autoSize keeps it responsive to the container.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -97,17 +122,15 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
         crosshairMarkerVisible: false,
       });
 
+    const lines =
+      overlay.kind === 'bands'
+        ? [line(COLORS.band, LineStyle.Solid), line(COLORS.mid, LineStyle.Dotted), line(COLORS.band, LineStyle.Solid)]
+        : overlay.kind === 'donchian'
+          ? [line(COLORS.channel, LineStyle.Solid), line(COLORS.channel, LineStyle.Solid)]
+          : [];
     const sessions = new SessionBoxesPrimitive();
     candles.attachPrimitive(sessions);
-    seriesRef.current = {
-      candles,
-      sessions,
-      upper: line(COLORS.band, LineStyle.Solid),
-      middle: line(COLORS.mid, LineStyle.Dotted),
-      lower: line(COLORS.band, LineStyle.Solid),
-      markers: createSeriesMarkers(candles, []),
-      triggerLines: [],
-    };
+    seriesRef.current = { candles, lines, sessions, markers: createSeriesMarkers(candles, []), triggerLines: [] };
     chartRef.current = chart;
 
     return () => {
@@ -115,9 +138,11 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
       chartRef.current = null;
       seriesRef.current = null;
     };
+    // overlay is fixed for a mounted screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Poll the chart for the current symbol and timeframe.
+  // Poll the chart for the current symbol and timeframe. Every screen reads the same candle feed.
   useEffect(() => {
     let cancelled = false;
     setData(null);
@@ -145,7 +170,53 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
     };
   }, [symbol, timeframe]);
 
-  // Push the response into the chart. Each series is only updated when its data changes.
+  // Previous-day and 20-day levels come from hourly candles, whatever timeframe is on screen.
+  const priorDays = overlay.kind === 'priorDays' ? overlay.days : 0;
+  useEffect(() => {
+    if (!priorDays) return;
+    let cancelled = false;
+    // ~23 hourly bars per trading day, plus the cut-off first day and today.
+    const limit = Math.min(500, (priorDays + 2) * 24);
+    const load = () =>
+      api
+        .chart(symbol, '1h', limit)
+        .then((d) => !cancelled && setLevels(priorDaysLevels(d.candles, Date.now(), priorDays)))
+        .catch(() => !cancelled && setLevels(null));
+    void load();
+    const timer = setInterval(load, LEVELS_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [symbol, priorDays]);
+
+  useEffect(() => {
+    const s = seriesRef.current;
+    if (!s || !levels || overlay.kind !== 'priorDays') return;
+    const made = [
+      s.candles.createPriceLine({
+        price: levels.high,
+        color: COLORS.level,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `${overlay.label} high`,
+      }),
+      s.candles.createPriceLine({
+        price: levels.low,
+        color: COLORS.level,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `${overlay.label} low`,
+      }),
+    ];
+    return () => {
+      if (seriesRef.current === s) for (const l of made) s.candles.removePriceLine(l);
+    };
+  }, [levels, overlay]);
+
+  // Push the response into the chart.
   useEffect(() => {
     const s = seriesRef.current;
     const chart = chartRef.current;
@@ -160,47 +231,42 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
         close: c.close,
       })),
     );
-    s.upper.setData(data.bands.map((b) => ({ time: b.time as UTCTimestamp, value: b.upper })));
-    s.middle.setData(data.bands.map((b) => ({ time: b.time as UTCTimestamp, value: b.middle })));
-    s.lower.setData(data.bands.map((b) => ({ time: b.time as UTCTimestamp, value: b.lower })));
 
-    s.markers.setMarkers(
-      data.alerts.map(
-        (a): SeriesMarker<Time> => ({
-          time: a.time as UTCTimestamp,
-          position: a.direction === 'BULL_REVERSION' ? 'belowBar' : 'aboveBar',
-          shape: a.direction === 'BULL_REVERSION' ? 'arrowUp' : 'arrowDown',
-          color: a.direction === 'BULL_REVERSION' ? COLORS.up : COLORS.down,
-          text: `${a.direction === 'BULL_REVERSION' ? 'Bull' : 'Bear'} ${fmtPrice(a.price)}`,
-        }),
-      ),
-    );
+    if (overlay.kind === 'bands') {
+      const [upper, middle, lower] = s.lines;
+      upper.setData(data.bands.map((b) => ({ time: b.time as UTCTimestamp, value: b.upper })));
+      middle.setData(data.bands.map((b) => ({ time: b.time as UTCTimestamp, value: b.middle })));
+      lower.setData(data.bands.map((b) => ({ time: b.time as UTCTimestamp, value: b.lower })));
 
-    for (const line of s.triggerLines) s.candles.removePriceLine(line);
-    s.triggerLines = [];
-    if (data.triggers?.tBull != null) {
-      s.triggerLines.push(
+      s.markers.setMarkers(
+        data.alerts.map(
+          (a): SeriesMarker<Time> => ({
+            time: a.time as UTCTimestamp,
+            position: a.direction === 'BULL_REVERSION' ? 'belowBar' : 'aboveBar',
+            shape: a.direction === 'BULL_REVERSION' ? 'arrowUp' : 'arrowDown',
+            color: a.direction === 'BULL_REVERSION' ? COLORS.up : COLORS.down,
+            text: `${a.direction === 'BULL_REVERSION' ? 'Bull' : 'Bear'} ${fmtPrice(a.price)}`,
+          }),
+        ),
+      );
+
+      for (const l of s.triggerLines) s.candles.removePriceLine(l);
+      s.triggerLines = [];
+      const trigger = (price: number, color: string, word: string) =>
         s.candles.createPriceLine({
-          price: data.triggers.tBull,
-          color: COLORS.up,
+          price,
+          color,
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `Bull ${Math.round(data.triggers.reversionPct * 100)}%`,
-        }),
-      );
-    }
-    if (data.triggers?.tBear != null) {
-      s.triggerLines.push(
-        s.candles.createPriceLine({
-          price: data.triggers.tBear,
-          color: COLORS.down,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: `Bear ${Math.round(data.triggers.reversionPct * 100)}%`,
-        }),
-      );
+          title: `${word} ${Math.round(data.triggers!.reversionPct * 100)}%`,
+        });
+      if (data.triggers?.tBull != null) s.triggerLines.push(trigger(data.triggers.tBull, COLORS.up, 'Bull'));
+      if (data.triggers?.tBear != null) s.triggerLines.push(trigger(data.triggers.tBear, COLORS.down, 'Bear'));
+    } else if (overlay.kind === 'donchian') {
+      const ch = donchianChannel(data.candles, 20);
+      s.lines[0].setData(ch.upper.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
+      s.lines[1].setData(ch.lower.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
     }
 
     // Fit once per symbol and timeframe so polling does not reset the user's zoom.
@@ -209,15 +275,64 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
       chart.timeScale().fitContent();
       fittedKey.current = key;
     }
-  }, [data]);
+  }, [data, overlay]);
 
-  // Asian range and Tokyo, London and New York opening ranges, drawn behind the candles.
-  const boxes = useMemo(() => (data ? sessionBoxes(data.candles, TF_MS[data.timeframe]) : []), [data]);
+  // Session boxes for this screen only (Asian range, the opening ranges, or the Judas range).
+  const sessionNames = overlay.kind === 'sessions' ? overlay.names : null;
+  const boxes = useMemo(
+    () => (data && sessionNames ? sessionBoxes(data.candles, TF_MS[data.timeframe], sessionNames) : []),
+    [data, sessionNames],
+  );
   useEffect(() => seriesRef.current?.sessions.setBoxes(boxes), [boxes]);
 
-  // Entry, stop and target of strategy ideas still in play on this symbol (READY or TRIGGERED).
-  const ruleIds = new Set(monitors.filter((m) => m.symbol === symbol && m.strategy !== BOLLINGER).map((m) => m.id));
-  const ideas = activeSignals(signals.filter((x) => ruleIds.has(x.ruleId)), Date.now());
+  // Rule strategies: a marker where each idea triggered or ended, on the candle that holds it.
+  const firstTime = data?.candles[0]?.time ?? Infinity;
+  const markerKey =
+    overlay.kind === 'bands' || !data
+      ? ''
+      : signals
+          .filter((x) => x.symbol === symbol && (x.stage === 'TRIGGERED' || x.stage === 'EXIT') && x.atMs / 1000 >= firstTime)
+          .map((x) => x.id)
+          .join();
+  useEffect(() => {
+    const s = seriesRef.current;
+    if (!s || overlay.kind === 'bands' || !data) return;
+    const tfMs = TF_MS[data.timeframe];
+    // Phones: arrows only, the labels would overlap on a narrow chart.
+    const labels = window.matchMedia('(min-width: 640px)').matches;
+    const ids = new Set(markerKey.split(','));
+    const markers = signals
+      .filter((x) => ids.has(x.id))
+      .sort((a, b) => a.atMs - b.atMs)
+      .map((x): SeriesMarker<Time> => {
+        const long = x.side === 'LONG';
+        const time = (Math.floor(x.atMs / tfMs) * tfMs) / 1000;
+        return x.stage === 'TRIGGERED'
+          ? {
+              time: time as UTCTimestamp,
+              position: long ? 'belowBar' : 'aboveBar',
+              shape: long ? 'arrowUp' : 'arrowDown',
+              color: long ? COLORS.up : COLORS.down,
+              text: labels ? `${long ? 'Long' : 'Short'} ${fmtPrice(x.entry)}` : '',
+            }
+          : {
+              time: time as UTCTimestamp,
+              position: long ? 'aboveBar' : 'belowBar',
+              shape: 'circle',
+              color: (x.outcomeR ?? 0) >= 0 ? COLORS.up : COLORS.down,
+              text: labels && x.outcomeR !== null ? `${x.outcomeR >= 0 ? '+' : ''}${x.outcomeR.toFixed(1)}R` : '',
+            };
+      });
+    s.markers.setMarkers(markers);
+    // Keyed on ids and the candle range: a signal's levels and time never change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markerKey, data?.timeframe]);
+
+  // Entry, stop and target of this screen's ideas still in play (READY or TRIGGERED).
+  const ideas = activeSignals(
+    signals.filter((x) => x.symbol === symbol),
+    Date.now(),
+  );
   const ideasKey = ideas.map((x) => x.id).join();
   useEffect(() => {
     const s = seriesRef.current;
@@ -234,46 +349,53 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
       if (seriesRef.current === s) for (const l of lines) s.candles.removePriceLine(l);
     };
     // Keyed on signal ids: a signal's levels never change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ideasKey]);
 
-  const monitor =
-    monitors.find((m) => m.symbol === symbol && m.timeframe === timeframe && m.strategy === BOLLINGER) ?? null;
+  const bollinger = overlay.kind === 'bands' ? (monitors.find((m) => m.symbol === symbol && m.timeframe === timeframe) ?? null) : null;
   const last = data?.candles.at(-1);
   const price = data?.live.price ?? last?.close ?? null;
   const feed = data?.live.feedStatus ?? 'STALE';
 
   return (
-    <section className="card chart" aria-label="Price chart">
+    <section className="card chart" aria-label={`${screen.tab} chart`}>
       <div className="chart__toolbar">
-        <form
-          className="chart__symbol"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const next = symbolDraft.trim().toUpperCase();
-            if (next) onSymbolChange(next);
-          }}
-        >
-          <input
-            list="chart-symbols"
-            value={symbolDraft}
-            onChange={(e) => setSymbolDraft(e.target.value)}
-            onBlur={() => setSymbolDraft(symbol)}
-            aria-label="Symbol"
-            maxLength={20}
-            autoCapitalize="characters"
-          />
-          <datalist id="chart-symbols">
-            {symbols.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
-        </form>
+        {symbolLocked ? (
+          <span className="chart__symbol-locked" title="This strategy runs on gold (XAUUSD) only">
+            {symbol}
+          </span>
+        ) : (
+          <form
+            className="chart__symbol"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const next = symbolDraft.trim().toUpperCase();
+              if (next) onSymbolChange(next);
+            }}
+          >
+            <input
+              list="chart-symbols"
+              value={symbolDraft}
+              onChange={(e) => setSymbolDraft(e.target.value)}
+              onBlur={() => setSymbolDraft(symbol)}
+              aria-label="Symbol"
+              maxLength={20}
+              autoCapitalize="characters"
+            />
+            <datalist id="chart-symbols">
+              {symbols.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </form>
+        )}
         <div className="seg" role="group" aria-label="Timeframe">
-          {TIMEFRAMES.map((tf) => (
+          {timeframes.map((tf) => (
             <button
               key={tf}
               type="button"
               className={tf === timeframe ? 'is-on' : ''}
+              aria-pressed={tf === timeframe}
               onClick={() => onTimeframeChange(tf)}
             >
               {tf}
@@ -291,19 +413,42 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
           {data?.historyStale && <span className="badge badge--paused">History cached</span>}
         </div>
         <div className="legend small">
-          <span className="sw sw--band" /> Bollinger 20, 2σ
-          <span className="sw sw--mid" /> Middle
-          {SESSIONS.map((x) => (
-            <span key={x.name}>
-              <span className="sw" style={{ background: x.color }} /> {x.name} {x.start} ({gmtLabel(x.zone, Date.now())})
+          {overlay.kind === 'bands' && (
+            <>
+              <span className="sw sw--band" /> Bollinger 20, 2σ
+              <span className="sw sw--mid" /> Middle
+              {bollinger ? (
+                <span className="muted">
+                  ·{' '}
+                  {bollinger.fsmState === 'NEUTRAL' ? 'Neutral' : bollinger.fsmState === 'ARMED_LOWER' ? 'Armed below' : 'Armed above'}
+                </span>
+              ) : (
+                <span className="muted">· no monitor for this timeframe (add one for triggers and alerts)</span>
+              )}
+            </>
+          )}
+          {overlay.kind === 'sessions' &&
+            SESSIONS.filter((x) => overlay.names.includes(x.name)).map((x) => (
+              <span key={x.name}>
+                <span className="sw sw--box" style={{ background: x.color }} /> {x.name} {x.start}–{x.end} (
+                {gmtLabel(x.zone, Date.now())})
+              </span>
+            ))}
+          {overlay.kind === 'donchian' && (
+            <span>
+              <span className="sw" style={{ background: COLORS.channel }} /> 20-candle high / low
             </span>
-          ))}
-          {monitor ? (
-            <span className="muted">
-              · {monitor.fsmState === 'NEUTRAL' ? 'Neutral' : monitor.fsmState === 'ARMED_LOWER' ? 'Armed below' : 'Armed above'}
+          )}
+          {overlay.kind === 'priorDays' && (
+            <span>
+              <span className="sw" style={{ background: COLORS.level }} /> {overlay.label} high / low{' '}
+              {levels ? `${fmtPrice(levels.low)} – ${fmtPrice(levels.high)}` : levels === null ? '(not enough history yet)' : '(loading)'}
             </span>
-          ) : (
-            <span className="muted">· no monitor for this timeframe (add one below for triggers and alerts)</span>
+          )}
+          {overlay.kind !== 'bands' && ideas.length > 0 && (
+            <span>
+              <span className="sw sw--band" /> {ideas.length} idea{ideas.length > 1 ? 's' : ''} in play
+            </span>
           )}
         </div>
       </div>
@@ -311,7 +456,11 @@ export function ChartPanel({ symbols, monitors, signals, symbol, timeframe, onSy
       <div className="chart__canvas" ref={hostRef} />
 
       {error && <p className="error small">{error}</p>}
-      {!data && !error && <p className="muted small">Loading {symbol} {timeframe}…</p>}
+      {!data && !error && (
+        <p className="muted small">
+          Loading {symbol} {timeframe}…
+        </p>
+      )}
     </section>
   );
 }

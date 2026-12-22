@@ -8,7 +8,10 @@ export const SESSIONS = [
   { name: 'Tokyo open', zone: TOKYO, start: '09:00', end: '09:30', color: '#2dd4bf' },
   { name: 'London open', zone: LONDON, start: '08:00', end: '08:30', color: '#38bdf8' },
   { name: 'New York open', zone: NEW_YORK, start: '08:45', end: '09:05', color: '#f472b6' },
+  { name: 'Judas range', zone: NEW_YORK, start: '20:00', end: '00:00', color: '#fbbf24' },
 ] as const;
+
+export type SessionName = (typeof SESSIONS)[number]['name'];
 
 /** The opens one Opening Range Breakout monitor can watch: params key, setupKey segment, name, range start. */
 export const ORB_SESSIONS = [
@@ -45,16 +48,27 @@ export interface SessionBox {
  * Start, end, high and low of each session window seen in `candles`. A session is skipped on timeframes whose
  * candles don't fit its window exactly (e.g. the 20-minute New York range on 15m), since the box would be wrong.
  */
-export function sessionBoxes(candles: readonly ChartCandle[], tfMs: number): SessionBox[] {
+export function sessionBoxes(
+  candles: readonly ChartCandle[],
+  tfMs: number,
+  names: readonly SessionName[] = SESSIONS.map((s) => s.name),
+): SessionBox[] {
+  const sessions = SESSIONS.filter((s) => names.includes(s.name));
   const boxes = new Map<string, SessionBox>();
   // These zones have whole-hour offsets, so a session's window is the same for every candle in one UTC hour.
   const windows = new Map<string, [number, number]>();
   for (const c of candles) {
     const ms = c.time * 1000;
-    for (const s of SESSIONS) {
+    for (const s of sessions) {
       const wKey = `${s.name}@${Math.floor(ms / 3_600_000)}`;
       let w = windows.get(wKey);
-      if (!w) windows.set(wKey, (w = [zonedTimeMs(s.start, s.zone, ms), zonedTimeMs(s.end, s.zone, ms)]));
+      if (!w) {
+        const start = zonedTimeMs(s.start, s.zone, ms);
+        let end = zonedTimeMs(s.end, s.zone, ms);
+        // A window that ends past midnight (Judas 20:00–00:00) ends on the next calendar day.
+        if (end <= start) end = zonedTimeMs(s.end, s.zone, start + 12 * 3_600_000);
+        windows.set(wKey, (w = [start, end]));
+      }
       const [start, end] = w;
       if (ms < start || ms >= end || start % tfMs !== 0 || (end - start) % tfMs !== 0) continue;
       const key = `${s.name}@${start}`;
