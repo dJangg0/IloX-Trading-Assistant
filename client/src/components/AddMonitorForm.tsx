@@ -1,11 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { ORB_SESSIONS, sessionTime } from '../lib/sessions';
-import { BB_PERIOD, BB_STD_DEV, BOLLINGER, REVERSION_PCT, validPeriod, validStdDev } from '../lib/strategy';
+import { BB_PERIOD, BB_STD_DEV, REVERSION_PCT, validPeriod, validStdDev } from '../lib/strategy';
 import { TIMEFRAMES, type StrategyId, type StrategyMeta, type Timeframe } from '../lib/types';
 
 interface Props {
+  /** The screen's strategy: the form only adds monitors for it. */
+  strategy: StrategyId;
   strategies: StrategyMeta[];
+  /** Timeframe on the screen's chart, used as the starting choice. */
+  timeframe: Timeframe;
   onCreated: () => void;
 }
 
@@ -15,32 +19,24 @@ function humanize(key: string): string {
   return words[0].toUpperCase() + words.slice(1);
 }
 
-export function AddMonitorForm({ strategies, onCreated }: Props) {
-  const [strategy, setStrategy] = useState<StrategyId>(BOLLINGER);
-  const [params, setParams] = useState<Record<string, unknown>>({});
+/** Mounted per screen (keyed by strategy), so its fields start from that strategy's defaults. */
+export function AddMonitorForm({ strategy, strategies, timeframe: chartTimeframe, onCreated }: Props) {
+  const meta = strategies.find((s) => s.id === strategy) ?? null;
+  const [params, setParams] = useState<Record<string, unknown>>(() => ({ ...meta?.defaults }));
   const [symbol, setSymbol] = useState('XAUUSD');
-  const [timeframe, setTimeframe] = useState<Timeframe>('5m');
+  const [timeframe, setTimeframe] = useState<Timeframe>(() =>
+    meta && !meta.timeframes.includes(chartTimeframe) ? meta.timeframes[0] : chartTimeframe,
+  );
   const [period, setPeriod] = useState<number>(BB_PERIOD.default);
   const [stdDev, setStdDev] = useState<number>(BB_STD_DEV.default);
   const [pct, setPct] = useState<number>(REVERSION_PCT.default);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const meta = strategies.find((s) => s.id === strategy) ?? null;
   const orbOn = ORB_SESSIONS.filter((o) => params[o.param] === true).length;
   const settingsOk =
     (meta !== null && (meta.id !== 'orb' || orbOn > 0)) ||
     (validPeriod(period) && validStdDev(stdDev) && pct >= REVERSION_PCT.min && pct <= REVERSION_PCT.max);
-
-  function pickStrategy(id: StrategyId) {
-    const next = strategies.find((s) => s.id === id);
-    setStrategy(id);
-    setParams(next ? { ...next.defaults } : {});
-    if (next) {
-      setSymbol('XAUUSD'); // rule strategies are written and tested for gold only
-      setTimeframe(next.timeframes[0]);
-    }
-  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -69,21 +65,10 @@ export function AddMonitorForm({ strategies, onCreated }: Props) {
 
   return (
     <form className="card form" onSubmit={onSubmit}>
-      <h2>Add monitor</h2>
-      <label className="field">
-        <span>
-          Strategy {meta?.experimental && <span className="badge badge--armed">Experimental</span>}
-        </span>
-        <select value={strategy} onChange={(e) => pickStrategy(e.target.value as StrategyId)}>
-          <option value={BOLLINGER}>Bollinger Reversion</option>
-          {strategies.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-              {s.experimental ? ' (Experimental)' : ''}
-            </option>
-          ))}
-        </select>
-      </label>
+      <h2>
+        Add {meta ? meta.label : 'Bollinger Reversion'} monitor{' '}
+        {meta?.experimental && <span className="badge badge--armed">Experimental</span>}
+      </h2>
       <div className="row">
         <label className="field">
           <span>Symbol</span>
@@ -121,18 +106,23 @@ export function AddMonitorForm({ strategies, onCreated }: Props) {
             .map(([key, v]) => {
               const orb = meta.id === 'orb' ? ORB_SESSIONS.find((o) => o.param === key) : undefined;
               return (
-                <label key={key} className="field">
-                  <span>
-                    <input
+                <label key={key} className="check">
+                  <input
                       type="checkbox"
                       role={orb ? 'switch' : undefined}
                       checked={v as boolean}
                       disabled={orb && v === true && orbOn === 1} // at least one session stays on
                       onChange={(e) => setParams({ ...params, [key]: e.target.checked })}
-                    />{' '}
-                    {orb
-                      ? `${orb.name} open · ${sessionTime(orb.start, orb.zone, Date.now())}${orb.untested ? ' · not tested on gold yet' : ''}`
-                      : humanize(key)}
+                  />
+                  <span>
+                    {orb ? (
+                      <>
+                        <strong>{orb.name} open</strong> · {sessionTime(orb.start, orb.zone, Date.now())}
+                        {orb.untested && <span className="muted"> · not tested on gold yet</span>}
+                      </>
+                    ) : (
+                      humanize(key)
+                    )}
                   </span>
                 </label>
               );

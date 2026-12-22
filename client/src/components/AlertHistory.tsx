@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { fmtDateTime, fmtPct, fmtPrice, fmtR, fmtTime } from '../lib/format';
 import { stageWord, strategyLabel } from '../lib/strategy';
 import type { AlertView, SignalDto, StrategyMeta } from '../lib/types';
@@ -8,7 +9,12 @@ interface Props {
   strategies: StrategyMeta[];
 }
 
+/** Rows shown before "Show more": keeps the page short on phones. */
+const PAGE = 20;
+
+/** History for one screen: Bollinger alerts on the Bollinger screen, that strategy's ideas on a strategy screen. */
 export function AlertHistory({ alerts, signals, strategies }: Props) {
+  const [shown, setShown] = useState(PAGE);
   if (alerts.length === 0 && signals.length === 0) {
     return (
       <section className="card history" aria-label="Alert history">
@@ -23,16 +29,16 @@ export function AlertHistory({ alerts, signals, strategies }: Props) {
       <h2>Alert history</h2>
       {signals.length > 0 && (
         <>
-          <h3 className="guide__h">Strategy ideas</h3>
+          <h3 className="guide__h">{strategyLabel(signals[0].strategy, strategies)} ideas</h3>
           <ul className="alerts">
-            {signals.map((s) => {
+            {signals.slice(0, shown).map((s) => {
               const long = s.side === 'LONG';
               return (
                 <li key={s.id} className="alert">
                   <span className={`dir ${long ? 'dir--bull' : 'dir--bear'}`}>{long ? '▲ Long' : '▼ Short'}</span>
                   <div className="alert__body">
                     <strong>
-                      {strategyLabel(s.strategy, strategies)} <span className="chip">{stageWord(s.stage, s.strategy)}</span>
+                      <span className="chip chip--first">{stageWord(s.stage, s.strategy)}</span>
                       {s.missed && <span className="chip">Missed</span>}
                     </strong>
                     <span className="muted small">
@@ -53,7 +59,7 @@ export function AlertHistory({ alerts, signals, strategies }: Props) {
         <>
           {signals.length > 0 && <h3 className="guide__h">Bollinger alerts</h3>}
           <ul className="alerts">
-            {alerts.map((a) => {
+            {alerts.slice(0, shown).map((a) => {
               const bull = a.direction === 'BULL_REVERSION';
               return (
                 <li key={a.id} className="alert">
@@ -74,6 +80,11 @@ export function AlertHistory({ alerts, signals, strategies }: Props) {
             })}
           </ul>
         </>
+      )}
+      {Math.max(signals.length, alerts.length) > shown && (
+        <button type="button" className="btn btn--ghost history__more" onClick={() => setShown((n) => n + PAGE)}>
+          Show more
+        </button>
       )}
     </section>
   );
