@@ -300,15 +300,22 @@ export function ChartPanel({
     const text = (t: string) => (short ? t.split(' ')[0] : t);
     const onBar = (t: number) => times[Math.min(times.length - 1, logicalAt(times, t))] as UTCTimestamp;
     const markers: SeriesMarker<Time>[] = [
-      ...data.alerts.map(
-        (a): SeriesMarker<Time> => ({
-          time: a.time as UTCTimestamp,
-          position: a.direction === 'BULL_REVERSION' ? 'belowBar' : 'aboveBar',
-          shape: a.direction === 'BULL_REVERSION' ? 'arrowUp' : 'arrowDown',
-          color: a.direction === 'BULL_REVERSION' ? CHART.up : CHART.down,
-          text: text(`${a.direction === 'BULL_REVERSION' ? 'Bull' : 'Bear'} ${fmtPrice(a.price)}`),
-        }),
-      ),
+      ...data.alerts.map((a): SeriesMarker<Time> => {
+        const time = a.time as UTCTimestamp;
+        // Band touches: a small dot on the band side, so the reversion arrows still stand out.
+        if (a.direction === 'LOWER_TOUCH' || a.direction === 'UPPER_TOUCH') {
+          const lower = a.direction === 'LOWER_TOUCH';
+          return { time, position: lower ? 'belowBar' : 'aboveBar', shape: 'circle', size: 0.5, color: CHART.building, text: '' };
+        }
+        const bull = a.direction === 'BULL_REVERSION';
+        return {
+          time,
+          position: bull ? 'belowBar' : 'aboveBar',
+          shape: bull ? 'arrowUp' : 'arrowDown',
+          color: bull ? CHART.up : CHART.down,
+          text: text(`${bull ? 'Bull' : 'Bear'} ${fmtPrice(a.price)}`),
+        };
+      }),
       ...form.drawings.flatMap((d): SeriesMarker<Time>[] =>
         d.kind === 'marker' && d.time >= times[0]
           ? [

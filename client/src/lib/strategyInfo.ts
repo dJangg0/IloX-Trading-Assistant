@@ -45,7 +45,7 @@ export const STRATEGY_INFO: Record<StrategyId, StrategyInfo> = {
     experimental: false,
     steps: [
       { title: 'Watching the bands', detail: 'Price is between the bands. Nothing to do yet.' },
-      { title: 'Armed: band touched', detail: 'Price touched or broke a band. It is stretched, but there is no alert yet.' },
+      { title: 'Armed: band touched', detail: 'Price touched or broke a band. A "band touched" alert fires every time it does; it is stretched, so no trade idea yet.' },
       { title: 'Recovering', detail: 'Price turns back toward the middle line.' },
       { title: 'Alert', detail: 'Price came back your reversion % of the way to the middle. The alert fires.' },
     ],

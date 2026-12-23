@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CandleManager } from './candleManager.js';
 import {
+  bandTouch,
   computeBands,
   computeTriggers,
   evaluateTick,
@@ -167,6 +168,8 @@ interface RuleRuntime {
   /** Bumped whenever the candle buffer is rebuilt, so an in-flight warm-up for the old buffer is discarded. */
   gen: number;
   lastPrice: number | null;
+  /** Outer band last touched, until price is back inside (bandTouch). In memory only. */
+  touchSide: 'LOWER' | 'UPPER' | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
   /** Consecutive failed warm-ups, for backoff. */
   retries: number;
@@ -272,9 +275,15 @@ export class MonitorService {
     });
 
     if (result.halted) return;
-    if (result.nextState === rt.rule.fsmState && result.fired.length === 0) return;
 
-    this.commitTransition(rt, result.nextState, result.lastArmedPrice, result.fired, bands, tick.price);
+    // shortcut: touchSide is in memory, so a restart while price is beyond a band re-sends that touch once.
+    const touch = bandTouch(rt.touchSide, tick.price, bands);
+    rt.touchSide = touch.side;
+    const fired: Direction[] = touch.fired ? [touch.fired, ...result.fired] : result.fired;
+
+    if (result.nextState === rt.rule.fsmState && fired.length === 0) return;
+
+    this.commitTransition(rt, result.nextState, result.lastArmedPrice, fired, bands, tick.price);
   }
 
   /**
@@ -291,7 +300,8 @@ export class MonitorService {
   ): void {
     const { rule } = rt;
     const nowMs = this.now();
-    const triggeredAt = fired.length > 0 ? new Date(nowMs).toISOString() : null;
+    // lastTriggeredAt tracks the snap-back alert only; a band touch is not a reversion.
+    const triggeredAt = fired.some((d) => d.endsWith('_REVERSION')) ? new Date(nowMs).toISOString() : null;
 
     const alerts: InsertAlert[] = fired.map((direction) => ({
       id: randomUUID(),
@@ -885,6 +895,7 @@ export class MonitorService {
       warmedUp: false,
       gen: 0,
       lastPrice: null,
+      touchSide: null,
       retryTimer: null,
       retries: 0,
     };

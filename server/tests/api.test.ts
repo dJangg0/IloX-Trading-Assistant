@@ -260,7 +260,7 @@ describe('end-to-end through the debug price injector', () => {
     await h.app.close();
   });
 
-  it('arms on a crash, then an extreme spike fires bullish once and arms the upper watch', async () => {
+  it('touch alerts on each band hit; a crash arms, then an extreme spike fires bullish and arms the upper watch', async () => {
     const created = (
       await h.app.inject({
         method: 'POST',
@@ -279,20 +279,29 @@ describe('end-to-end through the debug price injector', () => {
         payload: { symbol: 'XAUUSD', timeframe: '4h', price },
       });
 
-    // Crash far below the lower band → NEUTRAL → ARMED_LOWER with no push.
+    const directions = async () =>
+      (await h.app.inject({ method: 'GET', url: '/api/alerts?limit=20', headers: ADMIN_HEADERS }))
+        .json<Array<{ direction: string; triggerPrice: number }>>()
+        .map((a) => `${a.direction}@${a.triggerPrice}`)
+        .reverse();
+
+    // Crash far below the lower band → ARMED_LOWER, and a lower-band touch alert.
     const armed = (await inject(1850)).json<MonitorView>();
     expect(armed.fsmState).toBe('ARMED_LOWER');
-    expect((await h.app.inject({ method: 'GET', url: '/api/alerts', headers: ADMIN_HEADERS })).json()).toEqual([]);
+    expect(await directions()).toEqual(['LOWER_TOUCH@1850']);
 
-    // Spike far above the upper band → fires bullish and arms upper.
+    // Still beyond the band: no second touch.
+    await inject(1840);
+    expect(await directions()).toEqual(['LOWER_TOUCH@1850']);
+
+    // Spike far above the upper band → fires bullish, arms upper, and touches the upper band.
     const spiked = (await inject(2850)).json<MonitorView>();
     expect(spiked.fsmState).toBe('ARMED_UPPER');
+    expect((await directions()).slice(1).sort()).toEqual(['BULL_REVERSION@2850', 'UPPER_TOUCH@2850']);
 
-    const alerts = (await h.app.inject({ method: 'GET', url: '/api/alerts?limit=10', headers: ADMIN_HEADERS })).json<
-      Array<{ direction: string; symbol: string; triggerPrice: number }>
-    >();
-    expect(alerts).toHaveLength(1);
-    expect(alerts[0]).toMatchObject({ direction: 'BULL_REVERSION', symbol: 'XAUUSD', triggerPrice: 2850 });
+    // Back below the lower band again: a fresh lower touch fires (the re-trigger this alert exists for).
+    await inject(1850);
+    expect((await directions()).filter((d) => d.startsWith('LOWER_TOUCH'))).toEqual(['LOWER_TOUCH@1850', 'LOWER_TOUCH@1850']);
   });
 
   it('returns 404 for an unknown monitor and 409 for a paused one', async () => {

@@ -61,15 +61,19 @@ export function AlertHistory({ alerts, signals, strategies }: Props) {
           <ul className="alerts">
             {alerts.slice(0, shown).map((a) => {
               const bull = a.direction === 'BULL_REVERSION';
+              const touch = a.direction === 'LOWER_TOUCH' ? 'Lower' : a.direction === 'UPPER_TOUCH' ? 'Upper' : null;
               return (
                 <li key={a.id} className="alert">
-                  <span className={`dir ${bull ? 'dir--bull' : 'dir--bear'}`}>{bull ? '▲ Bull' : '▼ Bear'}</span>
+                  <span className={`dir ${touch ? 'dir--touch' : bull ? 'dir--bull' : 'dir--bear'}`}>
+                    {touch ? `● ${touch} band` : bull ? '▲ Bull' : '▼ Bear'}
+                  </span>
                   <div className="alert__body">
                     <strong>
                       {a.symbol} <span className="chip">{a.timeframe}</span>
                     </strong>
                     <span className="muted small">
-                      @ {fmtPrice(a.triggerPrice)} · retraced {fmtPct(a.retracedPct, 0)} (trigger {fmtPct(a.reversionPct, 0)})
+                      @ {fmtPrice(a.triggerPrice)}
+                      {!touch && ` · retraced ${fmtPct(a.retracedPct, 0)} (trigger ${fmtPct(a.reversionPct, 0)})`}
                     </span>
                   </div>
                   <time className="muted small" dateTime={a.createdAt}>

@@ -1051,6 +1051,11 @@ input[type='range']:disabled {
   background: rgb(244 63 94 / 0.12);
 }
 
+.dir--touch {
+  color: var(--forming);
+  background: rgb(245 158 11 / 0.12);
+}
+
 /* ---- Alert history: rows, not boxes ---- */
 
 .history__h {
@@ -1154,6 +1159,10 @@ input[type='range']:disabled {
 
 .toast--bear {
   border-left-color: var(--sell);
+}
+
+.toast--touch {
+  border-left-color: var(--forming);
 }
 
 @keyframes toast-in {
