@@ -6,7 +6,7 @@ export interface ToastData {
   id: string;
   title: string;
   body: string;
-  tone: 'bull' | 'bear';
+  tone: 'bull' | 'bear' | 'touch';
 }
 
 /** Alerts not seen before. Used so a pop-up appears only for alerts that arrive while the page is open. */
@@ -15,6 +15,10 @@ export function findNewAlerts<T extends { id: string }>(seen: ReadonlySet<string
 }
 
 export function toToast(a: AlertView): ToastData {
+  if (a.direction === 'LOWER_TOUCH' || a.direction === 'UPPER_TOUCH') {
+    const band = a.direction === 'LOWER_TOUCH' ? 'Lower' : 'Upper';
+    return { id: a.id, title: `● ${band} band touched · ${a.symbol} ${a.timeframe}`, body: `@ ${fmtPrice(a.triggerPrice)}`, tone: 'touch' };
+  }
   const bull = a.direction === 'BULL_REVERSION';
   const retraced =
     a.retracedPct === null

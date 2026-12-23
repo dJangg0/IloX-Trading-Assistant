@@ -45,3 +45,10 @@ test('toToast formats a bearish alert and an overshoot past the median', () => {
 test('toToast omits the retracement when it cannot be computed', () => {
   assert.equal(toToast(alert('a3', { retracedPct: null })).body, '@ 3619.50');
 });
+
+test('toToast formats a band touch without a retracement', () => {
+  const t = toToast(alert('a4', { direction: 'LOWER_TOUCH', retracedPct: null }));
+  assert.equal(t.tone, 'touch');
+  assert.equal(t.title, '● Lower band touched · XAUUSD 5m');
+  assert.equal(t.body, '@ 3619.50');
+});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bandTouch,
   computeBands,
   computeTriggers,
   evaluateTick,
@@ -236,5 +237,34 @@ describe('retracementFraction', () => {
     expect(retracementFraction('BULL_REVERSION', 100, levels)).toBe(1);
     expect(retracementFraction('BEAR_REVERSION', 110, levels)).toBe(0);
     expect(retracementFraction('BEAR_REVERSION', 100, levels)).toBe(1);
+  });
+});
+
+describe('bandTouch', () => {
+  const bands = { upper: 110, middle: 100, lower: 90 };
+
+  it('fires each time price reaches a band, once per visit', () => {
+    let side: ReturnType<typeof bandTouch>['side'] = null;
+    const fired: (string | null)[] = [];
+    for (const price of [95, 90, 88, 92, 89, 105, 110, 111, 100, 90]) {
+      const t = bandTouch(side, price, bands);
+      side = t.side;
+      fired.push(t.fired);
+    }
+    // 92 is 20% back inside (> 10% reset), so 89 is a new touch; 100 clears the upper side before 90.
+    expect(fired).toEqual([null, 'LOWER_TOUCH', null, null, 'LOWER_TOUCH', null, 'UPPER_TOUCH', null, null, 'LOWER_TOUCH']);
+  });
+
+  it('does not re-fire while price hovers on the band line', () => {
+    let side = bandTouch(null, 90, bands).side;
+    for (const price of [90.5, 89.9, 90.8, 90]) {
+      const t = bandTouch(side, price, bands);
+      expect(t.fired).toBeNull();
+      side = t.side;
+    }
+  });
+
+  it('touch alerts have no retracement', () => {
+    expect(retracementFraction('LOWER_TOUCH', 90, bands)).toBeNull();
   });
 });

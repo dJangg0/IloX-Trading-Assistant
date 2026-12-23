@@ -75,3 +75,23 @@
 }
 
 .lp-strat__soon { font-size: 0.75rem; color: var(--lp-muted); opacity: 0.75; }
+
+.lp-strat__card .lp-strat__style {
+  margin: 0 0 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tone);
+}
+.lp-strat__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--lp-line);
+  font-size: 0.82rem;
+}
+.lp-strat__facts dt { color: var(--lp-muted); font-weight: 600; }
+.lp-strat__facts dd { margin: 0; color: var(--lp-text); }

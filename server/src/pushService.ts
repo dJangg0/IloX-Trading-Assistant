@@ -130,10 +130,15 @@ export function buildAlertPayload(input: {
 }): PushPayload {
   const bullish = input.direction === 'BULL_REVERSION';
   const pct = Math.round(input.reversionPct * 100);
+  const touch = input.direction === 'LOWER_TOUCH' ? 'lower' : input.direction === 'UPPER_TOUCH' ? 'upper' : null;
   return {
     type: 'alert',
-    title: `${bullish ? '🟢 Bullish' : '🔴 Bearish'} reversion · ${input.symbol} ${input.timeframe}`,
-    body: `Price ${input.triggerPrice} retraced ${pct}% back toward the middle band.`,
+    title: touch
+      ? `${touch === 'lower' ? '🟡 Lower' : '🟡 Upper'} band touched · ${input.symbol} ${input.timeframe}`
+      : `${bullish ? '🟢 Bullish' : '🔴 Bearish'} reversion · ${input.symbol} ${input.timeframe}`,
+    body: touch
+      ? `Price ${input.triggerPrice} reached the ${touch} band. A reversion alert follows if it snaps back ${pct}%.`
+      : `Price ${input.triggerPrice} retraced ${pct}% back toward the middle band.`,
     symbol: input.symbol,
     timeframe: input.timeframe,
     direction: input.direction,

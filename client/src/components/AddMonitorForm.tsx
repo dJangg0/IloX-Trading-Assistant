@@ -2,14 +2,18 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { ORB_SESSIONS, sessionTime } from '../lib/sessions';
 import { BB_PERIOD, BB_STD_DEV, REVERSION_PCT, validPeriod, validStdDev } from '../lib/strategy';
-import { TIMEFRAMES, type StrategyId, type StrategyMeta, type Timeframe } from '../lib/types';
+import type { StrategyId, StrategyMeta, Timeframe } from '../lib/types';
 
 interface Props {
   /** The screen's strategy: the form only adds monitors for it. */
   strategy: StrategyId;
   strategies: StrategyMeta[];
-  /** Timeframe on the screen's chart, used as the starting choice. */
+  /** Timeframe on the screen's chart. */
   timeframe: Timeframe;
+  /** Candles the strategy's rules run on; a monitor always uses one of these. */
+  signalTimeframes: readonly Timeframe[];
+  /** Picking a monitor timeframe also moves the chart there, so you add what you see. */
+  onTimeframeChange: (tf: Timeframe) => void;
   onCreated: () => void;
 }
 
@@ -20,13 +24,12 @@ function humanize(key: string): string {
 }
 
 /** Mounted per screen (keyed by strategy), so its fields start from that strategy's defaults. */
-export function AddMonitorForm({ strategy, strategies, timeframe: chartTimeframe, onCreated }: Props) {
+export function AddMonitorForm({ strategy, strategies, timeframe: chartTimeframe, signalTimeframes, onTimeframeChange, onCreated }: Props) {
   const meta = strategies.find((s) => s.id === strategy) ?? null;
   const [params, setParams] = useState<Record<string, unknown>>(() => ({ ...meta?.defaults }));
   const [symbol, setSymbol] = useState('XAUUSD');
-  const [timeframe, setTimeframe] = useState<Timeframe>(() =>
-    meta && !meta.timeframes.includes(chartTimeframe) ? meta.timeframes[0] : chartTimeframe,
-  );
+  // The strategy's own candles: the chart's timeframe when the rules use it, else their first one.
+  const timeframe = signalTimeframes.includes(chartTimeframe) ? chartTimeframe : signalTimeframes[0];
   const [period, setPeriod] = useState<number>(BB_PERIOD.default);
   const [stdDev, setStdDev] = useState<number>(BB_STD_DEV.default);
   const [pct, setPct] = useState<number>(REVERSION_PCT.default);
@@ -64,11 +67,15 @@ export function AddMonitorForm({ strategy, strategies, timeframe: chartTimeframe
   }
 
   return (
-    <form className="card form" onSubmit={onSubmit}>
+    <form className="card form add-monitor" onSubmit={onSubmit}>
       <h2>
         Add {meta ? meta.label : 'Bollinger Reversion'} monitor{' '}
-        {meta?.experimental && <span className="badge badge--armed">Experimental</span>}
+        {meta?.experimental && <span className="tag tag--exp">Experimental</span>}
       </h2>
+      <p className="add-monitor__tf small">
+        Monitors run on <strong>{timeframe} candles</strong>
+        {signalTimeframes.length > 1 ? '. Pick another below.' : '.'}
+      </p>
       <div className="row">
         <label className="field">
           <span>Symbol</span>
@@ -82,11 +89,11 @@ export function AddMonitorForm({ strategy, strategies, timeframe: chartTimeframe
             title={meta ? 'This strategy runs on gold (XAUUSD) only' : undefined}
           />
         </label>
-        {(!meta || meta.timeframes.length > 1) && (
+        {signalTimeframes.length > 1 && (
           <label className="field">
-            <span>Timeframe</span>
-            <select value={timeframe} onChange={(e) => setTimeframe(e.target.value as Timeframe)}>
-              {(meta?.timeframes ?? TIMEFRAMES).map((tf) => (
+            <span>Candles</span>
+            <select value={timeframe} onChange={(e) => onTimeframeChange(e.target.value as Timeframe)}>
+              {signalTimeframes.map((tf) => (
                 <option key={tf} value={tf}>
                   {tf}
                 </option>

@@ -2,7 +2,7 @@ export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h';
 export const TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 
 export type FsmState = 'NEUTRAL' | 'ARMED_LOWER' | 'ARMED_UPPER';
-export type Direction = 'BULL_REVERSION' | 'BEAR_REVERSION';
+export type Direction = 'BULL_REVERSION' | 'BEAR_REVERSION' | 'LOWER_TOUCH' | 'UPPER_TOUCH';
 export type FeedStatus = 'LIVE' | 'STALE';
 
 export type StrategyId =

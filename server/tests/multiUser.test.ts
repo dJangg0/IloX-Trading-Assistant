@@ -122,7 +122,7 @@ describe('tenant isolation', () => {
     h.service.simulatePrice(ALICE, { symbol: 'XAUUSD', timeframe: '4h', price: 2850 });
 
     const own = await h.app.inject({ method: 'GET', url: '/api/alerts', headers: authHeader(ALICE) });
-    expect(own.json()).toHaveLength(1);
+    expect(own.json()).toHaveLength(3); // lower touch, bullish reversion, upper touch
     const other = await h.app.inject({ method: 'GET', url: '/api/alerts', headers: authHeader(BOB) });
     expect(other.json()).toEqual([]);
   });
@@ -349,8 +349,8 @@ describe('push delivery is per user', () => {
     h.service.simulatePrice(ALICE, { symbol: 'XAUUSD', timeframe: '4h', price: 2850 });
     await new Promise((r) => setTimeout(r, 20));
 
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][0]).toMatchObject({ endpoint: FCM('alice') });
+    expect(send).toHaveBeenCalledTimes(3); // lower touch, bullish reversion, upper touch
+    for (const [sub] of send.mock.calls) expect(sub).toMatchObject({ endpoint: FCM('alice') });
     await h.app.close();
   });
 

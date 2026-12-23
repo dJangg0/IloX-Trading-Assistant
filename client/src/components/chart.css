@@ -1,0 +1,281 @@
+/* Chart card: TradingView-like chrome. Selectors are scoped under .chart to win over styles.css (loaded later). */
+
+.chart .chart__toolbar {
+  flex-wrap: wrap;
+}
+
+.chart .seg button {
+  position: relative;
+}
+
+/* Marks the timeframes the rules read. */
+.chart__tf-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.chart__quote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.chart .chart__price {
+  font-size: 1.15rem;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--amber);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.chart__note-btn {
+  font: inherit;
+  font-weight: 600;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.chart__stage {
+  position: relative;
+}
+
+.chart .chart__canvas {
+  height: clamp(300px, 48vh, 460px);
+  border-radius: 8px;
+}
+
+@media (min-width: 640px) {
+  .chart .chart__canvas {
+    height: max(300px, 55vh);
+  }
+}
+
+/* Legend over the canvas, top-left: symbol · timeframe, then O H L C of the hovered or last candle. */
+.chart__ohlc {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  left: 8px;
+  right: 70px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.chart__ohlc-sym {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.chart__ohlc b {
+  font-weight: 600;
+}
+
+.chart__key {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+}
+
+.chart__sw {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 4px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+/* Setup tracker: vertical on phones, horizontal from 900px. */
+
+.tracker {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.tracker__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.tracker__focus {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.tracker__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.tracker__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.tracker__step:last-child {
+  padding-bottom: 0;
+}
+
+/* Connector to the next step. */
+.tracker__step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 24px;
+  bottom: 2px;
+  width: 2px;
+  background: var(--line);
+}
+
+.tracker__step.is-done:not(:last-child)::before {
+  background: var(--done);
+}
+
+.tracker__dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1.5px solid var(--line);
+  color: var(--muted);
+  background: var(--panel-2);
+}
+
+.is-done .tracker__dot {
+  background: var(--done);
+  border-color: var(--done);
+  color: var(--bg);
+}
+
+.is-active .tracker__dot {
+  border-color: var(--on);
+  color: var(--on);
+  animation: tracker-pulse 1.6s ease-out infinite;
+}
+
+@keyframes tracker-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--on) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-active .tracker__dot {
+    animation: none;
+  }
+}
+
+.tracker__body {
+  min-width: 0;
+}
+
+.tracker__title {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.is-pending .tracker__title {
+  color: var(--muted);
+}
+
+.tracker__detail,
+.tracker__note {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.tracker__note {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.tracker__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (min-width: 900px) {
+  .tracker__steps {
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 14px;
+  }
+
+  .tracker__step {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding-bottom: 0;
+  }
+
+  .tracker__step:not(:last-child)::before {
+    left: 30px;
+    right: -8px;
+    top: 10px;
+    bottom: auto;
+    width: auto;
+    height: 2px;
+  }
+}
+
+.is-failed .tracker__dot {
+  border-color: var(--failed);
+  color: var(--failed);
+}
+
+.is-failed .tracker__note {
+  color: var(--failed);
+}

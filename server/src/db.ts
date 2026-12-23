@@ -180,6 +180,26 @@ CREATE TABLE ${name} (
     UNIQUE(user_id, symbol, timeframe, strategy)
 )`;
 
+const ALERT_COLUMNS =
+  'id, user_id, rule_id, symbol, timeframe, direction, reversion_pct, trigger_price, upper_band, middle_band, lower_band, created_at';
+
+const alertsDdl = (name: string) => `
+CREATE TABLE ${name} (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
+    rule_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('BULL_REVERSION', 'BEAR_REVERSION', 'LOWER_TOUCH', 'UPPER_TOUCH')),
+    reversion_pct REAL NOT NULL,
+    trigger_price REAL NOT NULL,
+    upper_band REAL NOT NULL,
+    middle_band REAL NOT NULL,
+    lower_band REAL NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(rule_id) REFERENCES monitor_rules(id) ON DELETE CASCADE
+)`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY,
@@ -193,21 +213,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 
 ${rulesDdl('IF NOT EXISTS monitor_rules')};
 
-CREATE TABLE IF NOT EXISTS alert_history (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL DEFAULT '',
-    rule_id TEXT NOT NULL,
-    symbol TEXT NOT NULL,
-    timeframe TEXT NOT NULL,
-    direction TEXT NOT NULL CHECK (direction IN ('BULL_REVERSION', 'BEAR_REVERSION')),
-    reversion_pct REAL NOT NULL,
-    trigger_price REAL NOT NULL,
-    upper_band REAL NOT NULL,
-    middle_band REAL NOT NULL,
-    lower_band REAL NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(rule_id) REFERENCES monitor_rules(id) ON DELETE CASCADE
-);
+${alertsDdl('IF NOT EXISTS alert_history')};
 
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
@@ -317,6 +323,23 @@ function migrateToStrategies(db: Db): void {
   }
 }
 
+/**
+ * Widens alert_history's direction CHECK to allow band-touch alerts. SQLite cannot alter a CHECK, so the table is
+ * rebuilt with every row kept; its indexes are recreated by SCHEMA. Idempotent.
+ */
+function migrateAlertTouches(db: Db): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'alert_history'").get() as
+    | { sql: string }
+    | undefined;
+  if (!row || row.sql.includes('LOWER_TOUCH')) return;
+  db.transaction(() => {
+    db.exec(alertsDdl('alert_history_new'));
+    db.exec(`INSERT INTO alert_history_new (${ALERT_COLUMNS}) SELECT ${ALERT_COLUMNS} FROM alert_history`);
+    db.exec('DROP TABLE alert_history');
+    db.exec('ALTER TABLE alert_history_new RENAME TO alert_history');
+  })();
+}
+
 /** Opens (or creates) the SQLite file with the handoff §5.1 pragmas and applies the schema. */
 export function openDb(path: string, opts: OpenDbOptions = {}): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -328,6 +351,7 @@ export function openDb(path: string, opts: OpenDbOptions = {}): Db {
   db.pragma('foreign_keys = ON');
   migrateToMultiUser(db, opts.legacyOwnerId ?? DEFAULT_LEGACY_OWNER_ID);
   migrateToStrategies(db);
+  migrateAlertTouches(db);
   db.exec(SCHEMA);
   return db;
 }

@@ -4,7 +4,8 @@
  */
 
 export type FsmState = 'NEUTRAL' | 'ARMED_LOWER' | 'ARMED_UPPER';
-export type Direction = 'BULL_REVERSION' | 'BEAR_REVERSION';
+export type Direction = 'BULL_REVERSION' | 'BEAR_REVERSION' | 'LOWER_TOUCH' | 'UPPER_TOUCH';
+export type BandSide = 'LOWER' | 'UPPER';
 
 export interface Bands {
   upper: number; // U = M + k·σ
@@ -146,12 +147,33 @@ export function evaluateTick(input: FsmInput): FsmResult {
   }
 }
 
+/** After a touch, price must come back inside the band by this share of the band → middle gap to re-arm the touch. */
+export const TOUCH_RESET = 0.1;
+
+/**
+ * Band-touch alert: fires each time price reaches an outer band. `side` is the band last touched; it clears once
+ * price is back inside by TOUCH_RESET, so a price hovering on the band line alerts once, not every tick.
+ */
+export function bandTouch(
+  prev: BandSide | null,
+  price: number,
+  bands: Pick<Bands, 'upper' | 'middle' | 'lower'>,
+): { side: BandSide | null; fired: Direction | null } {
+  const { upper: U, middle: M, lower: L } = bands;
+  if (price <= L) return { side: 'LOWER', fired: prev === 'LOWER' ? null : 'LOWER_TOUCH' };
+  if (price >= U) return { side: 'UPPER', fired: prev === 'UPPER' ? null : 'UPPER_TOUCH' };
+  const cleared =
+    (prev === 'LOWER' && price >= L + TOUCH_RESET * (M - L)) || (prev === 'UPPER' && price <= U - TOUCH_RESET * (U - M));
+  return { side: cleared ? null : prev, fired: null };
+}
+
 /** Fraction of the band-touch → median move completed by `price` (0 = at the band, 1 = at the median). */
 export function retracementFraction(
   direction: Direction,
   price: number,
   levels: Pick<Bands, 'upper' | 'middle' | 'lower'>,
 ): number | null {
+  if (direction === 'LOWER_TOUCH' || direction === 'UPPER_TOUCH') return null;
   if (direction === 'BULL_REVERSION') {
     const span = levels.middle - levels.lower;
     return span > 0 ? (price - levels.lower) / span : null;

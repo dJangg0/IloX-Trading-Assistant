@@ -79,6 +79,12 @@ describe('strategy columns migration', () => {
     expect(() => repo.insertRule({ ...base, id: 'r5' })).toThrow(/UNIQUE/); // r1 is the Bollinger one
     expect(repo.getRule('r3')).toMatchObject({ strategy: 'asian_breakout', params: {}, state: null });
 
+    // The rebuilt alert table accepts band-touch alerts and still rejects unknown directions.
+    const alert = { userId: 'u1', ruleId: 'r1', symbol: 'XAUUSD', timeframe: '5m' as const, reversionPct: 0.85, triggerPrice: 1900, upperBand: 2000, middleBand: 1960, lowerBand: 1920 };
+    repo.insertAlert({ ...alert, id: 'a4', direction: 'LOWER_TOUCH' });
+    expect(() => repo.insertAlert({ ...alert, id: 'a5', direction: 'SIDEWAYS' as never })).toThrow(/CHECK/);
+    expect(repo.listAlerts('u1', 10)).toHaveLength(3);
+
     // Deleting a rule still cascades to its alerts after the rebuild.
     repo.deleteRule('r1');
     expect(repo.listAlerts('u1', 10)).toEqual([]);
