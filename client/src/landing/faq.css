@@ -18,7 +18,7 @@
 
 .lp-faq__item { transition: border-color 0.2s ease; }
 .lp-faq__item[open],
-.lp-faq__item:hover { border-color: rgba(212, 175, 55, 0.45); }
+.lp-faq__item:hover { border-color: rgba(56, 189, 248, 0.45); }
 
 .lp-faq__item summary {
   display: flex;
@@ -77,12 +77,7 @@
   text-align: center;
   padding: clamp(40px, 7vw, 80px) clamp(20px, 5vw, 64px);
   border-radius: calc(var(--lp-radius) + 6px);
-  border: 1px solid rgba(212, 175, 55, 0.55);
-  background:
-    radial-gradient(600px 260px at 50% 0%, rgba(212, 175, 55, 0.28), transparent 70%),
-    radial-gradient(420px 240px at 0% 100%, rgba(139, 92, 246, 0.18), transparent 70%),
-    radial-gradient(420px 240px at 100% 100%, rgba(34, 211, 238, 0.12), transparent 70%),
-    var(--lp-ink);
-  box-shadow: 0 0 80px -20px rgba(212, 175, 55, 0.45), inset 0 1px 0 rgba(245, 215, 122, 0.2);
+  border: 1px solid var(--lp-line);
+  background: radial-gradient(600px 260px at 50% 0%, rgba(56, 189, 248, 0.12), transparent 70%), var(--lp-ink);
 }
 .lp-cta__card .lp-lead { margin: 0 auto 28px; }

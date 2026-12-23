@@ -8,7 +8,7 @@ const FAQS: [string, string][] = [
   ],
   [
     'Which markets do you cover?',
-    'Commodities: gold and silver on every plan, with more commodity feeds planned for the paid tiers.',
+    'Gold (XAUUSD) for every strategy. Bollinger Reversion can also watch silver, copper, oil and natural gas. More commodity feeds are planned.',
   ],
   [
     'How fast are alerts?',
@@ -17,6 +17,10 @@ const FAQS: [string, string][] = [
   [
     'Do I need to install anything?',
     'No. BandAlert runs in your browser. On your phone you can add it to your home screen to install it like an app and receive push alerts.',
+  ],
+  [
+    'What does "watch the setup form" mean?',
+    'Each strategy waits for a pattern that builds over several candles, such as a range that forms at the London open. The chart draws each stage as it happens, so you can see a trade coming before the alert fires.',
   ],
   [
     'Is this financial advice?',
@@ -63,7 +67,7 @@ export function Faq() {
             <h2 id="lp-cta-title" className="lp-title">
               Your edge, <span className="lp-gold-text">on alert.</span>
             </h2>
-            <p className="lp-lead">Pick a strategy, choose your markets, and let BandAlert watch the charts for you.</p>
+            <p className="lp-lead">Pick a strategy, watch the setup form, and get a push the moment it is time to act.</p>
             <SignUpButton mode="modal">
               <button className="lp-btn lp-btn--gold">Create free account</button>
             </SignUpButton>

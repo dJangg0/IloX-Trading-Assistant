@@ -1,26 +1,31 @@
-/* Landing page design tokens: gold & black with emerald / violet / cyan accents. Scoped under .lp. */
+/* Landing page design tokens, scoped under .lp. Palette from .context/research/ui-research.md (e): one accent.
+   The --lp-gold* names are kept so every section (incl. strategies.css) re-themes at once; they now hold the accent. */
 .lp {
-  --lp-black: #07070a;
-  --lp-ink: #0e0e13;
-  --lp-panel: #14141b;
-  --lp-line: rgba(212, 175, 55, 0.18);
-  --lp-gold: #d4af37;
-  --lp-gold-hi: #f5d77a;
-  --lp-gold-lo: #9c7a1c;
-  --lp-gold-grad: linear-gradient(135deg, #f5d77a 0%, #d4af37 45%, #9c7a1c 100%);
-  --lp-text: #f4efe2;
-  --lp-muted: #a39e8f;
-  --lp-emerald: #10b981;
-  --lp-violet: #8b5cf6;
-  --lp-cyan: #22d3ee;
-  --lp-rose: #f43f5e;
-  --lp-radius: 18px;
+  --lp-black: #0B0E14;
+  --lp-ink: #121722;
+  --lp-panel: #121722;
+  --lp-panel-2: #1A2030;
+  --lp-line: #252D3D;
+  --lp-gold: #38BDF8;
+  --lp-gold-hi: #7DD3FC;
+  --lp-gold-lo: #0EA5E9;
+  --lp-gold-grad: linear-gradient(#38BDF8, #38BDF8);
+  --lp-on-accent: #0B0E14;
+  --lp-text: #E6E9EF;
+  --lp-muted: #8A94A6;
+  --lp-emerald: #10B981;
+  --lp-violet: #A78BFA;
+  --lp-cyan: #38BDF8;
+  --lp-rose: #F43F5E;
+  --lp-amber: #F59E0B;
+  --lp-entry: #E2E8F0;
+  --lp-radius: 12px;
   --lp-max: 1180px;
 
   background:
-    radial-gradient(1200px 600px at 80% -10%, rgba(212, 175, 55, 0.14), transparent 60%),
-    radial-gradient(900px 500px at -10% 30%, rgba(139, 92, 246, 0.1), transparent 60%),
+    radial-gradient(900px 480px at 75% -10%, rgba(56, 189, 248, 0.08), transparent 60%),
     var(--lp-black);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: var(--lp-text);
   min-height: 100dvh;
   overflow-x: clip;
@@ -41,7 +46,7 @@
   display: inline-block;
   font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--lp-gold);
   margin-bottom: 12px;
@@ -73,7 +78,8 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 13px 22px;
+  min-height: 44px;
+  padding: 11px 22px;
   border-radius: 999px;
   font: inherit;
   font-weight: 700;
@@ -85,19 +91,18 @@
 .lp-btn:focus-visible { outline: 2px solid var(--lp-gold-hi); outline-offset: 3px; }
 .lp-btn--gold {
   background: var(--lp-gold-grad);
-  color: #1a1405;
-  box-shadow: 0 8px 30px -8px rgba(212, 175, 55, 0.55);
+  color: var(--lp-on-accent);
 }
-.lp-btn--gold:hover { transform: translateY(-1px); box-shadow: 0 12px 36px -8px rgba(212, 175, 55, 0.75); }
+.lp-btn--gold:hover { background: var(--lp-gold-hi); }
 .lp-btn--outline {
   background: transparent;
   color: var(--lp-text);
   border-color: var(--lp-line);
 }
-.lp-btn--outline:hover { border-color: var(--lp-gold); color: var(--lp-gold-hi); }
+.lp-btn--outline:hover { border-color: var(--lp-muted); background: var(--lp-panel-2); }
 
 .lp-card {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)), var(--lp-panel);
+  background: var(--lp-panel);
   border: 1px solid var(--lp-line);
   border-radius: var(--lp-radius);
 }

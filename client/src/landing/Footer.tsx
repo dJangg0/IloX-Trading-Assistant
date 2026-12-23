@@ -15,7 +15,7 @@ export function Footer() {
               <img src="/logo.png" alt="" width={32} height={32} />
               <span>BandAlert</span>
             </a>
-            <p>Strategy-driven commodity alerts, pushed to your phone the moment the setup fires.</p>
+            <p>Strategy alerts that show the setup forming, then tell you when to act.</p>
           </div>
           {COLUMNS.map(([title, links]) => (
             <nav key={title} className="lp-foot__col" aria-label={title}>
