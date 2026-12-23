@@ -3,7 +3,7 @@ import { buildApp } from '../src/app.js';
 import { ChartService, HISTORY_CACHE_MAX, mergeSeries } from '../src/chartService.js';
 import { computeBands, rollingBands } from '../src/bollingerEngine.js';
 import { openDb, Repo } from '../src/db.js';
-import { MonitorService, type LiveTail } from '../src/monitorService.js';
+import { MonitorService, fourHour, type LiveTail } from '../src/monitorService.js';
 import { PushService } from '../src/pushService.js';
 import type { Candle, IMarketFeedAdapter, Timeframe } from '../src/types/market.js';
 import { TIMEFRAME_MS } from '../src/types/market.js';
@@ -80,7 +80,7 @@ describe('ChartService.getChart', () => {
     const chart = new ChartService({
       adapter: fakeAdapter(data),
       repo,
-      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null, tape: null, hasMonitor: true }),
     });
 
     const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
@@ -110,6 +110,7 @@ describe('ChartService.getChart', () => {
         price: 108,
         feedStatus: 'LIVE',
         monitor: null,
+        tape: null, hasMonitor: true,
       }),
     });
 
@@ -161,7 +162,7 @@ describe('ChartService.getChart', () => {
     const chart = new ChartService({
       adapter: fakeAdapter(data),
       repo,
-      live: (): LiveTail => ({ closed: [], active: null, price: 100, feedStatus: 'LIVE', monitor }),
+      live: (): LiveTail => ({ closed: [], active: null, price: 100, feedStatus: 'LIVE', monitor, tape: null, hasMonitor: true }),
     });
 
     const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
@@ -185,7 +186,7 @@ describe('ChartService.getChart', () => {
       adapter,
       repo: new Repo(db),
       now: () => clock,
-      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null, tape: null, hasMonitor: true }),
     });
 
     await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
@@ -207,7 +208,7 @@ describe('ChartService.getChart', () => {
       adapter,
       repo: new Repo(db),
       now: () => clock,
-      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null, tape: null, hasMonitor: true }),
     });
     const callsAt = async (ms: number) => {
       clock = ms;
@@ -230,7 +231,7 @@ describe('ChartService.getChart', () => {
         throw new Error('vendor down');
       }),
       repo: new Repo(db),
-      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null, tape: null, hasMonitor: true }),
     });
     await expect(chart.getChart(ALICE, 'XAUUSD', '1m', 20)).rejects.toThrow('vendor down');
     db.close();
@@ -243,13 +244,15 @@ describe('GET /api/chart', () => {
     for (const a of apps.splice(0)) await a.close();
   });
 
-  async function appWith(adapter: IMarketFeedAdapter) {
+  async function appWith(adapter: IMarketFeedAdapter, monitored = true) {
     const db = openDb(':memory:');
     const repo = new Repo(db);
     const vapid = webpush.generateVAPIDKeys();
     const push = new PushService(repo, { subject: 'mailto:test@example.com', ...vapid }, quietLog);
     const service = new MonitorService({ repo, adapter, push, log: quietLog });
-    const chart = new ChartService({ adapter, repo, live: (u, s, tf) => service.liveFor(u, s, tf) });
+    // These routes test vendor history, which loads once the user monitors the pair.
+    const live = monitored ? (u: string, s: string, tf: Timeframe) => ({ ...service.liveFor(u, s, tf), tape: null, hasMonitor: true }) : service.liveFor.bind(service);
+    const chart = new ChartService({ adapter, repo, live });
     const app = await buildApp({
       service,
       chart,
@@ -280,6 +283,21 @@ describe('GET /api/chart', () => {
     expect((await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m&limit=5000', headers: authHeader(ALICE) })).statusCode).toBe(400);
   });
 
+  it('without a monitor serves live ticks only and never calls the vendor', async () => {
+    let calls = 0;
+    const app = await appWith(
+      fakeAdapter(() => {
+        calls++;
+        return [];
+      }),
+      false,
+    );
+    const res = await app.inject({ method: 'GET', url: '/api/chart?symbol=XAUUSD&timeframe=1m', headers: authHeader(ALICE) });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ liveOnly: boolean; candles: unknown[] }>()).toMatchObject({ liveOnly: true, candles: [] });
+    expect(calls).toBe(0);
+  });
+
   it('returns 502 with the reason when market history is unavailable', async () => {
     const app = await appWith(
       fakeAdapter(() => {
@@ -299,7 +317,7 @@ describe('ChartService history cache bound', () => {
     const chart = new ChartService({
       adapter,
       repo: new Repo(db),
-      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null }),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'STALE', monitor: null, tape: null, hasMonitor: true }),
     });
     for (let i = 0; i < HISTORY_CACHE_MAX + 10; i++) await chart.getChart(ALICE, `SYM${i}`, '1m', 20);
     expect((chart as unknown as { cache: Map<string, unknown> }).cache.size).toBe(HISTORY_CACHE_MAX);
@@ -319,7 +337,7 @@ describe('ChartService per-user band settings', () => {
     const chart = new ChartService({
       adapter: fakeAdapter(data),
       repo: new Repo(db),
-      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'LIVE', monitor }),
+      live: (): LiveTail => ({ closed: [], active: null, price: null, feedStatus: 'LIVE', monitor, tape: null, hasMonitor: true }),
     });
 
     const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 20);
@@ -327,5 +345,47 @@ describe('ChartService per-user band settings', () => {
     const expected = computeBands(closes.slice(-10), 1.5);
     expect(res.bands.at(-1)).toMatchObject({ upper: expected.upper, middle: expected.middle, lower: expected.lower });
     db.close();
+  });
+});
+
+describe('live gold without a monitor', () => {
+  it('loads chart history once (one call per source timeframe), then serves charts from ticks with no more calls', async () => {
+    const repo = new Repo(openDb(':memory:'));
+    let subscribed: string[] = [];
+    const adapter = Object.assign(fakeAdapter([]), { async subscribe(symbols: string[]) { subscribed = symbols; } });
+    const push = new PushService(repo, { subject: 'mailto:test@example.com', ...webpush.generateVAPIDKeys() }, quietLog);
+    const service = new MonitorService({ repo, adapter, push, log: quietLog, alwaysLive: ['XAUUSD'] });
+    await service.start();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(subscribed).toEqual(['XAUUSD']);
+    expect(adapter.calls).toBe(4); // 1m, 5m, 15m, 1h; 4h is built from the 1h bars
+
+    const t0 = Math.floor(Date.now() / 60_000) * 60_000;
+    service.handleTick({ symbol: 'XAUUSD', price: 2650, timestampMs: t0 });
+    service.handleTick({ symbol: 'XAUUSD', price: 2652, timestampMs: t0 + 1_000 });
+    const tail = service.liveFor(ALICE, 'XAUUSD', '1m');
+    expect(tail).toMatchObject({ price: 2652, hasMonitor: false, tape: [], active: { open: 2650, high: 2652, close: 2652 } });
+    expect(service.liveFor(ALICE, 'XAUUSD', '4h').active?.close).toBe(2652);
+
+    const chart = new ChartService({ adapter, repo, live: (u, s, tf) => service.liveFor(u, s, tf) });
+    const res = await chart.getChart(ALICE, 'XAUUSD', '1m', 50);
+    expect(res.liveOnly).toBe(false);
+    expect(res.candles.at(-1)!.close).toBe(2652);
+    await chart.getChart(ALICE, 'XAUUSD', '5m', 50);
+    expect(adapter.calls).toBe(4); // polling never reaches the vendor
+    await service.stop();
+  });
+
+  it('groups closed 1h candles into UTC 4h candles and leaves the forming one to the ticks', () => {
+    const base = Date.UTC(2026, 11, 22, 0);
+    const h1 = Array.from({ length: 6 }, (_, i) => ({
+      ...candle('XAUUSD', '1h', base + i * 3_600_000, 100 + i),
+      high: 110 + i,
+      low: 90 - i,
+      isClosed: true,
+    }));
+    const out = fourHour(h1, base + 6 * 3_600_000);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ timeframe: '4h', openTimeMs: base, high: 113, low: 87, close: 103 });
   });
 });

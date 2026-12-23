@@ -11,7 +11,7 @@ import { ClerkAuthVerifier, bearerToken } from '../src/auth.js';
 import { ChartService } from '../src/chartService.js';
 import { SimulatedFeedAdapter } from '../src/adapters/simulatedFeedAdapter.js';
 import { openDb, Repo } from '../src/db.js';
-import { MAX_MONITORS_PER_USER, MonitorService, type MonitorView } from '../src/monitorService.js';
+import { MAX_MONITORS_PER_USER, MonitorService, type MonitorView, TAPE_CANDLES } from '../src/monitorService.js';
 import { buildTestPayload, PushService } from '../src/pushService.js';
 import { ALICE, BOB, authHeader, fakeAuth, seeded } from './helpers.js';
 
@@ -188,6 +188,7 @@ describe('history warm-up', () => {
     const calls = { n: 0 };
     const adapter = Object.assign(Object.create(sim), {
       fetchHistoricalCandles: async (...args: Parameters<typeof sim.fetchHistoricalCandles>) => {
+        if (args[2] === TAPE_CANDLES) return []; // chart history seeds are tested in chart.test.ts
         calls.n++;
         if (fail) throw new Error('unknown symbol');
         return sim.fetchHistoricalCandles(...args);
@@ -217,7 +218,8 @@ describe('history warm-up', () => {
       const sim = new SimulatedFeedAdapter({ tickMs: 60_000, volatility: 0.0005, random: seeded(7) });
       let calls = 0;
       const adapter = Object.assign(Object.create(sim), {
-        fetchHistoricalCandles: () => (++calls === 1 ? new Promise<never>(() => {}) : sim.fetchHistoricalCandles('XAUUSD', '1h', 25)),
+        fetchHistoricalCandles: (_s: string, _tf: string, limit: number) =>
+          limit === TAPE_CANDLES ? Promise.resolve([]) : ++calls === 1 ? new Promise<never>(() => {}) : sim.fetchHistoricalCandles('XAUUSD', '1h', 25),
       }) as SimulatedFeedAdapter;
       const service = new MonitorService({ repo, adapter, push, log: quiet, warmupRetryMs: 1000 });
       await service.start();
