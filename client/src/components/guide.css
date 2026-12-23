@@ -1,0 +1,63 @@
+/* Strategy guide. Dark theme from the :root variables in styles.css; chart colors come inline from CHART. */
+.guide > summary { cursor: pointer; }
+.guide__intro { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.guide__intro p { margin: 0; }
+.guide__h { margin: 16px 0 6px; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+
+.guide__stages { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 0.875rem; }
+.guide__stages dt { font-weight: 700; }
+.guide__stages dd { margin: 0; color: var(--muted); }
+
+.guide__strategy {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.guide__head { cursor: pointer; display: flex; flex-direction: column; gap: 4px; list-style-position: outside; }
+.guide__title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.guide__tf { font-size: 0.8rem; color: var(--accent); }
+.guide__chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.guide__chip--exp { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+
+.guide__times { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
+.guide__times li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
+
+.guide__stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.guide__stepper li { display: flex; gap: 10px; align-items: flex-start; font-size: 0.9rem; }
+.guide__num {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--accent);
+}
+.guide__detail { display: block; color: var(--muted); }
+
+.guide__key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.85rem; }
+.guide__key li { display: inline-flex; align-items: center; gap: 6px; }
+.guide__swatch { width: 14px; height: 4px; border-radius: 2px; flex-shrink: 0; }
+
+.guide__rules { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.guide__rules th, .guide__rules td { padding: 8px 0; border-top: 1px solid var(--border); vertical-align: top; text-align: left; }
+.guide__rules th { width: 64px; padding-right: 12px; color: var(--muted); font-weight: 600; }
+
+.guide__list { padding-left: 18px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.guide__strategy > p { margin: 8px 0 0; }
+
+.guide__chart { width: 100%; max-width: 420px; margin: 12px 0 0; display: block; }
+.guide__chart text { fill: var(--muted); font-size: 9px; }
+.guide__price { fill: none; stroke: var(--text); stroke-width: 2; }

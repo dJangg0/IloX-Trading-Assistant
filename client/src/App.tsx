@@ -6,16 +6,20 @@ import { ChartPanel } from './components/ChartPanel';
 import { ToastStack } from './components/ToastStack';
 import { InstallCard } from './components/InstallCard';
 import { IosInstallGuide } from './components/IosInstallGuide';
+import { LevelsCard } from './components/LevelsCard';
 import { MonitorCard } from './components/MonitorCard';
 import { PushSetupCard } from './components/PushSetupCard';
 import { StrategyGuide } from './components/StrategyGuide';
+import { StrategyPicker } from './components/StrategyPicker';
 import { Landing } from './landing/Landing';
 import { ApiError, api, setTokenGetter } from './lib/api';
 import { findNewAlerts, signalToast, toToast, type ToastData } from './lib/alerts';
 import { playAlertChime } from './lib/sound';
 import { requiresHomeScreenInstall } from './lib/push';
-import { availableScreens, initialScreen, screenFor, screenTimeframes } from './lib/screens';
-import { BOLLINGER, activeSignals, strategyLabel } from './lib/strategy';
+import { availableScreens, initialScreen, screenFor, signalTimeframes, strategyStatus } from './lib/screens';
+import { BOLLINGER, strategyLabel } from './lib/strategy';
+import { STRATEGY_INFO, signalCandles } from './lib/strategyInfo';
+import { fmtPrice } from './lib/format';
 import {
   TIMEFRAMES,
   type AlertView,
@@ -34,14 +38,15 @@ const POLL_MS = 2_000;
 const SIGNALS_LIMIT = 200;
 const MAX_TOASTS = 3;
 
-/** Chart selection can come from the URL (?symbol=XAUUSD&tf=1m) so a view can be bookmarked or shared. */
-function initialChart(): { symbol: string; timeframe: Timeframe } {
+/** Chart selection can come from the URL (?strategy=orb&symbol=XAUUSD&tf=1m) so a view can be bookmarked or shared. */
+function initialChart(): { screen: StrategyId; symbol: string; timeframe: Timeframe | null } {
   const params = new URLSearchParams(window.location.search);
   const symbol = params.get('symbol')?.trim().toUpperCase();
   const tf = params.get('tf') as Timeframe | null;
   return {
+    screen: initialScreen(),
     symbol: symbol && /^[A-Z0-9][A-Z0-9._/-]{0,19}$/.test(symbol) ? symbol : 'XAUUSD',
-    timeframe: tf && (TIMEFRAMES as readonly string[]).includes(tf) ? tf : '5m',
+    timeframe: tf && (TIMEFRAMES as readonly string[]).includes(tf) ? tf : null,
   };
 }
 
@@ -77,10 +82,13 @@ function Dashboard() {
   const [locked, setLocked] = useState(false);
   const [initial] = useState(initialChart);
   const [chartSymbol, setChartSymbol] = useState(initial.symbol);
-  const [chartTimeframe, setChartTimeframe] = useState<Timeframe>(initial.timeframe);
-  // One screen per strategy. Bollinger keeps the free symbol/timeframe above; rule screens are gold-only with their own timeframe.
-  const [screenId, setScreenId] = useState<StrategyId>(initialScreen);
-  const [ruleTimeframes, setRuleTimeframes] = useState<Partial<Record<StrategyId, Timeframe>>>({});
+  const [chartTimeframe, setChartTimeframe] = useState<Timeframe>(initial.timeframe ?? '5m');
+  // One screen per strategy. Bollinger keeps the free symbol/timeframe above; rule screens are gold-only and open on
+  // their own candles, remembering a timeframe the user picks (a shared ?tf= link counts as picked).
+  const [screenId, setScreenId] = useState<StrategyId>(initial.screen);
+  const [ruleTimeframes, setRuleTimeframes] = useState<Partial<Record<StrategyId, Timeframe>>>(() =>
+    initial.timeframe && initial.screen !== BOLLINGER ? { [initial.screen]: initial.timeframe } : {},
+  );
   // Computed once: the install prompt only applies while the page is a regular iOS Safari tab.
   const [needsInstall] = useState(() => requiresHomeScreenInstall());
 
@@ -158,15 +166,19 @@ function Dashboard() {
 
   const screens = availableScreens(strategies);
   const screen = screenFor(screenId);
+  const info = STRATEGY_INFO[screenId];
   const meta = strategies.find((s) => s.id === screenId) ?? null;
   const isBollinger = screenId === BOLLINGER;
-  const timeframes = screenTimeframes(screenId, strategies);
-  const ruleTf = ruleTimeframes[screenId];
-  const timeframe = isBollinger ? chartTimeframe : ruleTf && timeframes.includes(ruleTf) ? ruleTf : timeframes[0];
+  const sigTfs = signalTimeframes(screenId, strategies);
+  const timeframe = isBollinger ? chartTimeframe : (ruleTimeframes[screenId] ?? sigTfs[0]);
   const symbol = isBollinger ? chartSymbol : 'XAUUSD';
   const screenMonitors = monitors.filter((m) => m.strategy === screenId);
   const screenSignals = signals.filter((s) => s.strategy === screenId);
   const now = Date.now();
+  const status = strategyStatus(screenSignals, screenMonitors, now);
+  const experimental = meta?.experimental ?? info.experimental;
+  // Gold price from any gold monitor: the polls already carry it, so the top bar needs no extra request.
+  const goldPrice = monitors.find((m) => m.symbol === 'XAUUSD' && m.price !== null)?.price ?? null;
 
   // Keep the open screen in the URL so it survives a reload and can be shared.
   useEffect(() => {
@@ -178,105 +190,70 @@ function Dashboard() {
     window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
   }, [isBollinger, screenId, symbol, timeframe]);
 
-  // Phones scroll the tab row: keep the open tab in view.
-  useEffect(() => {
-    const tab = document.getElementById(`tab-${screenId}`);
-    const row = tab?.parentElement;
-    if (tab && row) row.scrollTo({ left: tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2 });
-    // Re-run when the rule tabs appear (/api/strategies) and when their counts first load (they widen the tabs).
-  }, [screenId, screens.length, online]);
-
   const onTimeframeChange = (tf: Timeframe) =>
     isBollinger ? setChartTimeframe(tf) : setRuleTimeframes((prev) => ({ ...prev, [screenId]: tf }));
 
-  /** Arrow keys move between tabs, as in any tab list. */
-  const onTabKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const i = screens.findIndex((x) => x.id === screenId);
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!step || i < 0) return;
-    e.preventDefault();
-    const next = screens[(i + step + screens.length) % screens.length];
-    setScreenId(next.id);
-    document.getElementById(`tab-${next.id}`)?.focus();
-  };
-
   return (
-    <div className="shell">
+    <div className="app">
       <header className="topbar">
         <div className="brand">
-          <img className="brand__logo" src="/logo.png" alt="" width={44} height={44} />
-          <div>
-            <h1>BandAlert</h1>
-            <p className="muted small">Gold strategy alerts</p>
-          </div>
+          <img className="brand__logo" src="/logo.png" alt="" width={28} height={28} />
+          <span className="brand__name">BandAlert</span>
         </div>
+        {goldPrice !== null && (
+          <span className="topbar__quote">
+            <span className="muted">XAUUSD</span> <strong>{fmtPrice(goldPrice)}</strong>
+          </span>
+        )}
         <div className="topbar__right">
           <span className={`conn ${online === false ? 'conn--down' : online ? 'conn--up' : ''}`}>
-            {online === null ? 'Connecting…' : online ? 'Server online' : 'Server unreachable'}
+            {online === null ? 'Connecting…' : online ? 'Online' : 'Server unreachable'}
           </span>
           <UserButton />
         </div>
       </header>
 
       {locked && (
-        <p className="card muted" role="alert">
+        <p className="banner" role="alert">
           Your session expired or was rejected. Reload the page or sign in again.
         </p>
       )}
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
-      <div className="tabs" role="tablist" aria-label="Strategies" onKeyDown={onTabKey}>
-        {screens.map((x) => {
-          const m = strategies.find((s) => s.id === x.id);
-          const inPlay = activeSignals(
-            signals.filter((s) => s.strategy === x.id),
-            now,
-          ).length;
-          const count = monitors.filter((mm) => mm.strategy === x.id).length;
-          const on = x.id === screenId;
-          return (
-            <button
-              key={x.id}
-              id={`tab-${x.id}`}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              aria-controls="screen"
-              tabIndex={on ? 0 : -1}
-              className={`tab ${on ? 'is-on' : ''}`}
-              onClick={() => setScreenId(x.id)}
-            >
-              <span>{x.tab}</span>
-              {m?.experimental && <span className="tab__exp">Exp</span>}
-              {inPlay > 0 ? (
-                <span className="tab__count tab__count--live" title={`${inPlay} idea${inPlay > 1 ? 's' : ''} in play`}>
-                  {inPlay}
-                </span>
-              ) : (
-                count > 0 && (
-                  <span className="tab__count" title={`${count} monitor${count > 1 ? 's' : ''}`}>
-                    {count}
-                  </span>
-                )
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* Desktop: picker rail | main | side rail. Tablet: picker row over main + side. Phone: one column (CSS order). */}
+      <div className="dash">
+        <aside className="dash__rail">
+          <StrategyPicker
+            available={screens.map((x) => x.id)}
+            strategies={strategies}
+            selected={screenId}
+            onSelect={setScreenId}
+            signals={signals}
+            monitors={monitors}
+            now={now}
+          />
+        </aside>
 
-      <section id="screen" className="screen" role="tabpanel" aria-labelledby={`tab-${screenId}`}>
-        <div className="screen__head">
-          <h2>
-            {strategyLabel(screenId, strategies)}
-            {!isBollinger && <span className="chip">Gold only</span>}
-          </h2>
-          <p className="muted small">{screen.tagline}</p>
-        </div>
+        <main className="dash__main" aria-labelledby="strategy-title">
+          <header className="strat-head">
+            <div className="strat-head__title">
+              <h1 id="strategy-title">{info.name}</h1>
+              <span className={`pill pill--${status.tone}`}>{status.label}</span>
+            </div>
+            <ul className="strat-head__chips" aria-label="Strategy facts">
+              <li className="chip chip--accent">Signals: {signalCandles(info)}</li>
+              <li className="chip chip--when" title={info.when}>
+                {info.when}
+              </li>
+              <li className="chip">{info.style}</li>
+              {!isBollinger && <li className="chip">Gold only</li>}
+              {experimental && <li className="chip chip--exp">Experimental</li>}
+            </ul>
+            <p className="strat-head__line">{info.oneLiner}</p>
+          </header>
 
-        {/* Main column + sidebar on desktop; a single column (in mobile order) below 1024px. */}
-        <div className="layout">
-          <div className="layout__main">
+          <div className="slot slot--chart">
             <ChartPanel
               key={screenId}
               screen={screen}
@@ -286,50 +263,61 @@ function Dashboard() {
               symbol={symbol}
               symbolLocked={!isBollinger}
               timeframe={timeframe}
-              timeframes={timeframes}
+              timeframes={TIMEFRAMES}
+              signalTimeframes={sigTfs}
               onSymbolChange={setChartSymbol}
               onTimeframeChange={onTimeframeChange}
             />
-
-            <section className="monitors" aria-label={`${screen.tab} monitors`}>
-              {screenMonitors.length === 0 && online !== false && (
-                <p className="muted">
-                  No {strategyLabel(screenId, strategies)} monitors yet. Add one with the Add monitor form.
-                </p>
-              )}
-              {screenMonitors.map((m) => (
-                <MonitorCard
-                  key={m.id}
-                  monitor={m}
-                  signals={screenSignals}
-                  strategies={strategies}
-                  onChanged={() => void refresh()}
-                />
-              ))}
-            </section>
-
-            <AlertHistory
-              key={`history-${screenId}`}
-              alerts={isBollinger ? alerts : []}
-              signals={isBollinger ? [] : screenSignals}
-              strategies={strategies}
-            />
           </div>
 
-          <div className="layout__side">
+          <section className="monitors" aria-label={`${info.name} monitors`}>
+            {screenMonitors.length === 0 && online !== false && (
+              <p className="muted small monitors__empty">
+                No {strategyLabel(screenId, strategies)} monitors yet. Add one with the Add monitor form.
+              </p>
+            )}
+            {screenMonitors.map((m) => (
+              <MonitorCard key={m.id} monitor={m} signals={screenSignals} strategies={strategies} onChanged={() => void refresh()} />
+            ))}
+          </section>
+
+          <AlertHistory
+            key={`history-${screenId}`}
+            alerts={isBollinger ? alerts : []}
+            signals={isBollinger ? [] : screenSignals}
+            strategies={strategies}
+          />
+        </main>
+
+        <aside className="dash__side" aria-label="Setup and settings">
+          {!isBollinger && (
+            <LevelsCard
+              signals={screenSignals}
+              priceFor={(ruleId) => monitors.find((m) => m.id === ruleId)?.price ?? goldPrice}
+              now={now}
+            />
+          )}
+          {/* A rule screen opened from the URL waits for /api/strategies, or it would offer the Bollinger form. */}
+          {(isBollinger || meta) && (
             <AddMonitorForm
               key={`${screenId}|${meta ? 'meta' : 'none'}`}
               strategy={screenId}
               strategies={strategies}
               timeframe={timeframe}
+              signalTimeframes={sigTfs}
+              onTimeframeChange={onTimeframeChange}
               onCreated={() => void refresh()}
             />
+          )}
+          <div className="slot slot--guide">
             <StrategyGuide only={screenId} />
+          </div>
+          <div className="slot slot--device">
             <InstallCard />
             {needsInstall ? <IosInstallGuide /> : <PushSetupCard />}
           </div>
-        </div>
-      </section>
+        </aside>
+      </div>
     </div>
   );
 }

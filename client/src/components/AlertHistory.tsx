@@ -29,7 +29,7 @@ export function AlertHistory({ alerts, signals, strategies }: Props) {
       <h2>Alert history</h2>
       {signals.length > 0 && (
         <>
-          <h3 className="guide__h">{strategyLabel(signals[0].strategy, strategies)} ideas</h3>
+          <h3 className="history__h">{strategyLabel(signals[0].strategy, strategies)} ideas</h3>
           <ul className="alerts">
             {signals.slice(0, shown).map((s) => {
               const long = s.side === 'LONG';
@@ -57,7 +57,7 @@ export function AlertHistory({ alerts, signals, strategies }: Props) {
       )}
       {alerts.length > 0 && (
         <>
-          {signals.length > 0 && <h3 className="guide__h">Bollinger alerts</h3>}
+          {signals.length > 0 && <h3 className="history__h">Bollinger alerts</h3>}
           <ul className="alerts">
             {alerts.slice(0, shown).map((a) => {
               const bull = a.direction === 'BULL_REVERSION';

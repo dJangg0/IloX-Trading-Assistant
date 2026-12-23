@@ -1,6 +1,7 @@
 import type { SessionName } from './sessions';
-import { BOLLINGER } from './strategy';
-import { TIMEFRAMES, type StrategyId, type StrategyMeta, type Timeframe } from './types';
+import { BOLLINGER, activeSignals } from './strategy';
+import { STRATEGY_INFO } from './strategyInfo';
+import type { MonitorView, SignalDto, StrategyId, StrategyMeta, Timeframe } from './types';
 
 /** What a strategy's own screen draws over the shared candle feed. */
 export type Overlay =
@@ -63,10 +64,34 @@ export function screenFor(id: StrategyId): Screen {
   return SCREENS.find((s) => s.id === id) ?? SCREENS[0];
 }
 
-/** Timeframes a screen's chart offers: any for Bollinger, the strategy's own for rule strategies. */
-export function screenTimeframes(id: StrategyId, strategies: readonly StrategyMeta[]): readonly Timeframe[] {
-  if (id === BOLLINGER) return TIMEFRAMES;
-  return strategies.find((s) => s.id === id)?.timeframes ?? ['5m'];
+/**
+ * Candles a strategy's rules run on: its own timeframes (STRATEGY_INFO), narrowed to what the server accepts once
+ * /api/strategies has loaded. Bollinger runs on any. The chart itself can show every timeframe.
+ */
+export function signalTimeframes(id: StrategyId, strategies: readonly StrategyMeta[]): readonly Timeframe[] {
+  const own = STRATEGY_INFO[id].signalTimeframes;
+  const meta = strategies.find((s) => s.id === id);
+  if (!meta) return own;
+  const both = own.filter((tf) => meta.timeframes.includes(tf));
+  // The server decides what a monitor may use, so it wins if the two ever disagree.
+  return both.length > 0 ? both : meta.timeframes;
+}
+
+export type StatusTone = 'buy' | 'sell' | 'ready' | 'forming' | 'idle';
+
+/** Picker / header pill: an idea in play beats an armed Bollinger monitor beats the monitor count. */
+export function strategyStatus(
+  signals: readonly SignalDto[],
+  monitors: readonly MonitorView[],
+  nowMs: number,
+): { label: string; tone: StatusTone } {
+  const active = activeSignals(signals, nowMs);
+  const triggered = active.find((s) => s.stage === 'TRIGGERED');
+  if (triggered) return triggered.side === 'LONG' ? { label: 'Triggered buy', tone: 'buy' } : { label: 'Triggered sell', tone: 'sell' };
+  if (active.length > 0) return { label: 'Ready', tone: 'ready' };
+  if (monitors.some((m) => m.fsmState !== 'NEUTRAL')) return { label: 'Armed', tone: 'forming' };
+  if (monitors.length > 0) return { label: `${monitors.length} monitor${monitors.length > 1 ? 's' : ''}`, tone: 'idle' };
+  return { label: 'Idle', tone: 'idle' };
 }
 
 /** Strategy from the URL (?strategy=orb), so a screen can be bookmarked or shared. */
