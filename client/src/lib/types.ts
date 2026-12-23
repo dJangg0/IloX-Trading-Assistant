@@ -125,6 +125,8 @@ export interface ChartResponse {
   timeframe: Timeframe;
   asOf: number;
   historyStale: boolean;
+  /** No monitor on this symbol yet: live ticks only, past candles load once you add one. */
+  liveOnly: boolean;
   candles: ChartCandle[];
   bands: ChartBand[];
   triggers: {

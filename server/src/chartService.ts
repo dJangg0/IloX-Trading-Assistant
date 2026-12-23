@@ -37,6 +37,8 @@ export interface ChartResponse {
   asOf: number;
   /** True when vendor history could not be refreshed and a cached copy was served. */
   historyStale: boolean;
+  /** No monitor on this symbol yet: candles built from live ticks only, no vendor history (no API cost). */
+  liveOnly: boolean;
   candles: ChartCandle[];
   bands: ChartBand[];
   triggers: {
@@ -84,7 +86,13 @@ export class ChartService {
     const k = live.monitor?.bbStdDev ?? DEFAULT_BB_STD_DEV;
 
     // Fetch extra history so the first displayed candle already has a full window.
-    const { candles: history, stale } = await this.history(symbol, timeframe, limit + period);
+    // Streamed symbols keep their own history (seeded once, extended by ticks), so polling costs no vendor calls.
+    // Otherwise vendor history loads only for a pair the user monitors; ticks alone are free.
+    const { candles: history, stale } = live.tape
+      ? { candles: live.tape, stale: false }
+      : live.hasMonitor
+        ? await this.history(symbol, timeframe, limit + period)
+        : { candles: [], stale: false };
     const merged = mergeSeries(history, live);
 
     const bands = rollingBands(
@@ -108,6 +116,7 @@ export class ChartService {
       timeframe,
       asOf: this.now(),
       historyStale: stale,
+      liveOnly: !live.tape && !live.hasMonitor,
       candles: shown.map((c) => ({
         time: toSec(c.openTimeMs),
         open: c.open,

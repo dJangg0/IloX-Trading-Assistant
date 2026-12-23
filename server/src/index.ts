@@ -38,6 +38,8 @@ async function main(): Promise<void> {
     push,
     allowedSymbols: config.allowedSymbols,
     maxLiveSymbols: config.maxLiveSymbols,
+    // Every strategy screen charts gold, so stream it even before anyone adds a monitor.
+    alwaysLive: ['XAUUSD'],
   });
   const chart = new ChartService({ adapter, repo, live: (userId, symbol, tf) => service.liveFor(userId, symbol, tf) });
 

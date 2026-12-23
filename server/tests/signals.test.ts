@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { buildApp } from '../src/app.js';
 import { ChartService } from '../src/chartService.js';
 import { openDb, Repo } from '../src/db.js';
-import { DEEP_1H_BARS, MonitorService, type MonitorView, type SignalDto } from '../src/monitorService.js';
+import { DEEP_1H_BARS, MonitorService, type MonitorView, type SignalDto, TAPE_CANDLES } from '../src/monitorService.js';
 import { buildSignalPayload, pushOptions, PushService, type PushPayload } from '../src/pushService.js';
 import { STRATEGIES } from '../src/strategies/registry.js';
 import type { Side, Signal, Stage, Strategy } from '../src/strategies/types.js';
@@ -82,7 +82,7 @@ function fakeAdapter(history: Partial<Record<Timeframe, Candle[]>> = {}) {
   const calls: Array<[Timeframe, number]> = [];
   const adapter: IMarketFeedAdapter = {
     async fetchHistoricalCandles(_symbol, tf, limit) {
-      calls.push([tf, limit]);
+      if (limit !== TAPE_CANDLES) calls.push([tf, limit]); // chart history seeds are tested in chart.test.ts
       return (history[tf] ?? []).slice(-limit);
     },
     async subscribe() {},

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { CandleManager } from './candleManager.js';
+import { CandleManager, bucketOpenMs } from './candleManager.js';
 import {
   bandTouch,
   computeBands,
@@ -90,6 +90,10 @@ export interface LiveTail {
   price: number | null;
   feedStatus: FeedStatus;
   monitor: MonitorView | null;
+  /** Seeded chart history for this symbol and timeframe (closed candles), or null until it has loaded. */
+  tape: Candle[] | null;
+  /** The user has an active monitor on this symbol: only then does the chart fetch vendor history. */
+  hasMonitor: boolean;
 }
 
 export interface AlertView {
@@ -186,7 +190,17 @@ export interface MonitorServiceDeps {
   allowedSymbols?: readonly string[];
   /** Max distinct symbols streamed at once across all users (the vendor's subscription limit). 0 = unlimited. */
   maxLiveSymbols?: number;
+  /** Symbols streamed even with no monitor, so their chart moves. Ticks are free; only history costs vendor calls. */
+  alwaysLive?: readonly string[];
 }
+
+/**
+ * Chart candles kept per streamed symbol and timeframe, seeded once from vendor history then extended by ticks.
+ * 1,000 keeps each seed to one Sifting page: the adapter asks for a window twice as wide (≤ 2,000 bars).
+ */
+export const TAPE_CANDLES = 1000;
+/** Seeded from the vendor; 4h is built from the 1h bars, so a seed costs one call per entry. */
+const TAPE_SOURCES = ['1m', '5m', '15m', '1h'] as const;
 
 /**
  * Orchestrates the live path: feed tick → candle buffer → Bollinger/FSM → atomic DB write → push.
@@ -198,6 +212,12 @@ export class MonitorService {
   /** In-flight history fetches keyed by symbol|timeframe|limit, so users on the same pair share one vendor call. */
   private readonly historyInflight = new Map<string, Promise<Candle[]>>();
   private readonly feeds = new Map<string, SymbolFeed>();
+  /** Chart candles built from ticks per streamed symbol and timeframe, for pairs with no Bollinger monitor. */
+  private readonly tapes = new Map<string, Map<Timeframe, CandleManager>>();
+  /** Symbols whose tape holds vendor history; in-flight seeds and pending retries. */
+  private readonly seeded = new Set<string>();
+  private readonly seeding = new Set<string>();
+  private readonly seedRetry = new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>();
   /** Deep 1h history per symbol, refetched at most once a day (vendor free tier: 10k calls a month). */
   private readonly deep1h = new Map<string, { candles: Candle[]; atMs: number }>();
   private readonly now: () => number;
@@ -227,6 +247,45 @@ export class MonitorService {
       if (rt.strat) this.activateStrategy(rt);
       else if (isBollinger(rt.rule)) void this.warmUp(rt);
     }
+    for (const symbol of this.activeSymbols()) void this.seedTape(symbol);
+  }
+
+  private tape(symbol: string): Map<Timeframe, CandleManager> {
+    let tape = this.tapes.get(symbol);
+    if (!tape) {
+      tape = new Map(TIMEFRAMES.map((tf) => [tf, new CandleManager(symbol, tf, TAPE_CANDLES)]));
+      this.tapes.set(symbol, tape);
+    }
+    return tape;
+  }
+
+  /** Loads chart history for a streamed symbol: one vendor call per TAPE_SOURCES entry. Retries with backoff. */
+  private async seedTape(symbol: string): Promise<void> {
+    if (this.stopped || this.seeding.has(symbol)) return;
+    this.seeding.add(symbol);
+    try {
+      const [m1, m5, m15, h1] = await Promise.all(TAPE_SOURCES.map((tf) => this.fetchHistory(symbol, tf, TAPE_CANDLES)));
+      if (this.stopped) return;
+      const tape = this.tape(symbol);
+      tape.get('1m')!.setHistory(m1);
+      tape.get('5m')!.setHistory(m5);
+      tape.get('15m')!.setHistory(m15);
+      tape.get('1h')!.setHistory(h1);
+      tape.get('4h')!.setHistory(fourHour(h1, this.now()));
+      this.seeded.add(symbol);
+      const retry = this.seedRetry.get(symbol);
+      if (retry) clearTimeout(retry.timer);
+      this.seedRetry.delete(symbol);
+      this.log.info(`[chart] ${symbol} history loaded (${TAPE_SOURCES.length} vendor calls)`);
+    } catch (err) {
+      if (this.stopped) return;
+      const tries = (this.seedRetry.get(symbol)?.tries ?? 0) + 1;
+      const delay = Math.min(this.retryMs * 2 ** (tries - 1), WARMUP_RETRY_MAX_MS);
+      this.log.warn(`[chart] ${symbol} history failed, retrying in ${delay}ms`, err);
+      this.seedRetry.set(symbol, { tries, timer: setTimeout(() => void this.seedTape(symbol), delay) });
+    } finally {
+      this.seeding.delete(symbol);
+    }
   }
 
   async stop(): Promise<void> {
@@ -237,6 +296,7 @@ export class MonitorService {
     for (const feed of this.feeds.values()) {
       if (feed.retryTimer) clearTimeout(feed.retryTimer);
     }
+    for (const r of this.seedRetry.values()) clearTimeout(r.timer);
     await this.deps.adapter.disconnect();
   }
 
@@ -246,6 +306,7 @@ export class MonitorService {
 
   handleTick(tick: MarketTick): void {
     this.lastTickAt.set(tick.symbol, this.now());
+    for (const candles of this.tape(tick.symbol).values()) candles.ingest(tick);
     for (const rt of this.runtimes.values()) {
       if (rt.rule.symbol === tick.symbol && rt.rule.isActive && isBollinger(rt.rule)) this.processTick(rt, tick);
     }
@@ -637,6 +698,8 @@ export class MonitorService {
         tasks.push(this.warmUp(rt));
       }
     }
+    // Chart history too: candles formed while disconnected are missing from the tapes.
+    for (const symbol of this.activeSymbols()) tasks.push(this.seedTape(symbol));
     // Fresh stores: ticks were missed while disconnected. Rules replay the gap from their saved time.
     for (const [symbol, feed] of [...this.feeds]) {
       if (feed.retryTimer) clearTimeout(feed.retryTimer);
@@ -861,15 +924,19 @@ export class MonitorService {
   }
 
   /**
-   * Live tail for one (symbol, timeframe), used by the chart. Only pairs the user monitors build candles
-   * from ticks, so other pairs return an empty tail and rely on vendor history.
+   * Live tail for one (symbol, timeframe), used by the chart: the user's Bollinger buffer when they have one,
+   * else candles built from ticks. `hasMonitor`: the user monitors this symbol, so the chart may load history.
    */
   liveFor(userId: string, symbol: string, timeframe: Timeframe): LiveTail {
     const rt = this.findRuntime(userId, symbol, timeframe, BOLLINGER);
+    const tape = this.tapes.get(symbol)?.get(timeframe);
+    const candles = rt?.candles ?? tape;
     return {
-      closed: rt ? rt.candles.closedCandles() : [],
-      active: rt?.candles.activeCandle() ?? null,
-      price: rt?.lastPrice ?? null,
+      closed: candles?.closedCandles() ?? [],
+      active: candles?.activeCandle() ?? null,
+      price: rt?.lastPrice ?? candles?.lastPrice() ?? null,
+      tape: tape && this.seeded.has(symbol) ? tape.closedCandles() : null,
+      hasMonitor: [...this.runtimes.values()].some((r) => r.rule.userId === userId && r.rule.symbol === symbol && r.rule.isActive),
       feedStatus: computeFeedStatus(this.lastTickAt.get(symbol), this.now()),
       monitor: rt ? this.view(rt) : null,
     };
@@ -952,14 +1019,18 @@ export class MonitorService {
   }
 
   private activeSymbols(): string[] {
-    const set = new Set<string>();
+    const set = new Set<string>(this.deps.alwaysLive ?? []);
     for (const rt of this.runtimes.values()) if (rt.rule.isActive) set.add(rt.rule.symbol);
     return [...set];
   }
 
   private async syncSubscriptions(): Promise<void> {
     try {
-      await this.deps.adapter.updateSubscriptions(this.activeSymbols());
+      const live = this.activeSymbols();
+      await this.deps.adapter.updateSubscriptions(live);
+      // A symbol no longer streamed stops getting ticks: reload its history if it comes back.
+      for (const symbol of this.seeded) if (!live.includes(symbol)) this.seeded.delete(symbol);
+      for (const symbol of live) if (!this.seeded.has(symbol)) void this.seedTape(symbol);
     } catch (err) {
       this.log.error('feed subscription update failed', err);
     }
@@ -1039,6 +1110,24 @@ function closedSince(store: MarketStore, afterMs: number): Candle[] {
     let i = list.length;
     while (i > 0 && closeMs(list[i - 1]) > afterMs) i--;
     out.push(...list.slice(i));
+  }
+  return out;
+}
+
+/** Closed 1h candles (oldest first) grouped into closed UTC 4h candles, as the adapter builds 4h. */
+export function fourHour(h1: readonly Candle[], nowMs: number): Candle[] {
+  const out: Candle[] = [];
+  for (const c of h1) {
+    const open = bucketOpenMs(c.openTimeMs, '4h');
+    if (open + TIMEFRAME_MS['4h'] > nowMs) break; // still forming: the ticks build it
+    const last = out.at(-1);
+    if (last && last.openTimeMs === open) {
+      last.high = Math.max(last.high, c.high);
+      last.low = Math.min(last.low, c.low);
+      last.close = c.close;
+    } else {
+      out.push({ ...c, timeframe: '4h', openTimeMs: open, isClosed: true });
+    }
   }
   return out;
 }

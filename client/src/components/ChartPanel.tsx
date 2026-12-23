@@ -26,7 +26,8 @@ import { AnnotationsPrimitive, logicalAt } from './annotationsPrimitive';
 import { SetupTracker } from './SetupTracker';
 import './chart.css';
 
-const POLL_MS = 3_000;
+/** Polls our own server, not Sifting: live candles come from the free tick stream, history is cached server-side. */
+const POLL_MS = 1_000;
 const CANDLES = 200;
 /** Daily levels change once a day; the 1h history behind them is cached server-side until the next hourly close. */
 const LEVELS_POLL_MS = 5 * 60_000;
@@ -256,7 +257,8 @@ export function ChartPanel({
     }
 
     // Fit once per symbol and timeframe so polling does not reset the user's zoom.
-    const key = `${data.symbol}|${data.timeframe}`;
+    // liveOnly in the key: when a monitor brings in past candles, fit once more to show them.
+    const key = `${data.symbol}|${data.timeframe}|${data.liveOnly}`;
     if (fittedKey.current !== key) {
       chart.timeScale().fitContent();
       fittedKey.current = key;
@@ -395,6 +397,11 @@ export function ChartPanel({
             {feed === 'LIVE' ? '● Live' : 'Feed paused / market closed'}
           </span>
           {data?.historyStale && <span className="badge badge--paused">History cached</span>}
+          {data?.liveOnly && (
+            <span className="badge badge--paused" title="Past candles load once you add a monitor on this symbol">
+              Live only
+            </span>
+          )}
         </div>
       </div>
 
@@ -431,7 +438,8 @@ export function ChartPanel({
           </li>
         ))}
         {overlay.kind === 'bands' && !bollinger && <li className="muted">No monitor on {timeframe}: add one for triggers and alerts</li>}
-        {overlay.kind === 'priorDays' && levels === null && <li className="muted">Not enough history for {overlay.label} levels yet</li>}
+        {data?.liveOnly && <li className="muted">Showing candles since the feed started. Add a monitor to load past candles.</li>}
+        {overlay.kind === 'priorDays' && levels === null && !data?.liveOnly && <li className="muted">Not enough history for {overlay.label} levels yet</li>}
       </ul>
 
       {error && <p className="error small">{error}</p>}
